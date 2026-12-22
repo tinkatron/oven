@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Oven</title>
+<meta name="description" content="How long until the oven turns on at 5:30 AM.">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#dcd8cc">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#3b342a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Oven">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" crossorigin href="https://fonts.googleapis.com/css2?family=Jost:wght@500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dcd8cc,#3b342a);--ink:light-dark(#1c1916,#f3ead8)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 19px/1.35 Jost,Futura,"Century Gothic",sans-serif;overflow:hidden}
+/* Plain readout: shown while the picture loads, and if the phone can't draw 3D. */
+main{height:100%;display:grid;place-content:center;text-align:center;gap:14px;padding:16px}
+#left{margin:0;font-size:clamp(56px,19vw,110px);font-weight:600;line-height:1}
+#left small{font-size:.3em;margin:0 .5em 0 .15em}
+p{margin:0}p span{display:block}
+canvas{position:fixed;inset:0;width:100%;height:100%;opacity:0;transition:opacity .25s}
+canvas.on{opacity:1}
+</style>
+</head>
+<body>
+<main>
+  <p id="left" role="timer"><span style="display:inline" id="h">--</span><small>hours</small><span style="display:inline" id="m">--</span><small>minutes</small></p>
+  <p><span id="when">Oven turns on at 5:30 AM</span><span id="now"></span></p>
+</main>
+<canvas id="photo" aria-hidden="true"></canvas>
+
+<script>
+  // ---- Time. Kept apart from the picture so the numbers work even if 3D doesn't. ----
+  const HOUR = 5, MINUTE = 30; // when the oven should turn on
+
+  // Seconds are dropped so the answer matches the minute shown on the phone's clock.
+  // Subtracting real dates keeps it right on nights when the clocks change.
+  function timeUntil(now) {
+    const from = new Date(now);
+    from.setSeconds(0, 0);
+    const on = new Date(from);
+    on.setHours(HOUR, MINUTE, 0, 0);
+    if (on <= from) {
+      on.setDate(on.getDate() + 1);
+      on.setHours(HOUR, MINUTE, 0, 0);
+    }
+    const mins = Math.round((on - from) / 60000);
+    return { h: Math.floor(mins / 60), m: mins % 60, on };
+  }
+
+  const el = id => document.getElementById(id);
+  const put = (id, text) => { if (el(id).textContent !== text) el(id).textContent = text; };
+  const clock = d => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  let state = null, onTick = null;
+
+  function show() {
+    const now = new Date(), t = timeUntil(now);
+    const hourNow = now.getHours() + now.getMinutes() / 60;
+    state = {
+      h: t.h, m: t.m,
+      turn: (((hourNow - HOUR - MINUTE / 60) * 15) % 360 + 360) % 360, // dial degrees, 5:30 at the top
+      line: `Oven turns on at ${clock(t.on)}`,
+      time: `It's ${clock(now)} now`,
+    };
+    put('h', String(t.h)); put('m', String(t.m).padStart(2, '0'));
+    put('when', state.line); put('now', state.time);
+    onTick?.();
+  }
+  show();
+  setInterval(show, 1000);
+  // Phones pause pages in the background, so refresh the moment it's opened again.
+  document.addEventListener('visibilitychange', show);
+  addEventListener('pageshow', show);
+  // Keeps a copy on the phone so the app opens without internet.
+  navigator.serviceWorker?.register('sw.js').catch(() => {});
+</script>
+
+<script type="module">
+import * as T from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
+
+const SHOTS = 96;          // exposures averaged into the finished picture
+const D = 36;              // camera distance
+const EYE = [-2.2, 4.5];   // camera sits a little left and above, like a person at the stove
+const canvas = document.getElementById('photo');
+const gl = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+gl.shadowMap.enabled = true;
+gl.shadowMap.type = T.PCFShadowMap;
+await Promise.race([
+  Promise.all([document.fonts.load('600 100px Jost', '0123456789')]),
+  new Promise(r => setTimeout(r, 3000)),
+]).catch(() => {});
+const SANS = 'Jost,Futura,"Century Gothic",sans-serif';
+
+// ---------- materials ----------
+// Light on matte surfaces comes from the shadowed lamps below; mirror reflections come from the room.
+const NOISE = `
+float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+1.),f.x),f.y);}
+vec2 gr(vec2 p){float e=.15;return vec2(vn(p+vec2(e,0))-vn(p-vec2(e,0)),vn(p+vec2(0,e))-vn(p-vec2(0,e)));}
+uniform float uB;varying vec3 vW;`;const BEND = { value: 1 };
+function real(m, { bend = 0, peel = 0, wave = 0, smudge = 0, crown = false, pit = 0 } = {}) {
+  m.onBeforeCompile = s => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvW=(modelMatrix*vec4(transformed,1.)).xyz;');
+    const f = n => n.toFixed(5); s.uniforms.uB = BEND;
+    const nudge = `vec3 nd=vec3(vW.xy*${crown ? "uB*" : ""}${f(bend)}+gr(vW.xy*9.)*${f(peel)}+gr(vW.xy*.8+3.)*${f(wave)},0.);`;
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + NOISE)
+      .replace('#include <color_fragment>', pit ? `#include <color_fragment>
+        { float a=vn(vW.xy*41.+vW.z*17.),b=vn(vW.xy*2.1),c=vn(vW.xy*60.);
+        float sp=smoothstep(.70,.88,a)*smoothstep(.42,.75,b)+.55*smoothstep(.8,.95,c)*smoothstep(.3,.6,b);
+        diffuseColor.rgb*=mix(vec3(1.),vec3(.24,.15,.09),clamp(sp*${f(pit)},0.,1.));
+        diffuseColor.rgb*=mix(vec3(1.),vec3(.86,.78,.64),b*${f(pit)}*.5);
+        diffuseColor.rgb*=mix(vec3(.30,.19,.10),vec3(1.),smoothstep(-.03,.13,vW.z+(b-.5)*.09)); }` : '#include <color_fragment>')
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor+=${f(smudge)}*smoothstep(.45,.8,vn(vW.xy*1.3)*.6+vn(vW.xy*7.)*.4);`)
+      .replace('#include <clearcoat_normal_fragment_maps>', `#include <clearcoat_normal_fragment_maps>
+        ${nudge} normal=normalize(normal+nd);
+        #ifdef USE_CLEARCOAT
+        clearcoatNormal=normalize(clearcoatNormal+nd);
+        #endif`)
+      .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+        ${m.metalness > .5 ? '' : 'iblIrradiance*=.12;'}`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        reflectedLight.directSpecular*=0.;
+        #ifdef USE_CLEARCOAT
+        clearcoatSpecularDirect*=0.;
+        #endif`);
+  };
+  m.customProgramCacheKey = () => [bend, peel, wave, smudge, crown, pit, m.metalness > .5].join();
+  return m;
+}
+const gloss = { clearcoat: 1, clearcoatRoughness: .05, roughness: .5 };
+const coat = { crown: true, bend: .011, peel: .010, wave: .035 };
+const enamel = real(new T.MeshPhysicalMaterial({ color: '#ffffff', ...gloss }), coat);
+const chrome = real(new T.MeshPhysicalMaterial({ color: '#e4e6e6', metalness: 1, roughness: .07, side: T.DoubleSide }), { peel: .012, wave: .03, smudge: .24, pit: .42 });
+const steel = real(new T.MeshPhysicalMaterial({ color: '#8d8f8f', metalness: 1, roughness: .35 }));
+const glass = b => real(new T.MeshPhysicalMaterial({ color: 0, roughness: .03, blending: T.AdditiveBlending, transparent: true, depthWrite: false }), { bend: b, wave: .025, smudge: .22 });
+const red = real(new T.MeshPhysicalMaterial({ color: '#b3170d', roughness: .55, clearcoat: .25, clearcoatRoughness: .3 }), { peel: .02 });
+const black = real(new T.MeshPhysicalMaterial({ color: '#0c0b0a', roughness: .4, clearcoat: 1, clearcoatRoughness: .08 }));
+
+// ---------- helpers ----------
+const mesh = (g, m, cast = true) => { const o = new T.Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; return o; };
+const cv = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d', { willReadFrequently: true }), w, h); return c; };
+const tex = (c, srgb = true) => { const t = new T.CanvasTexture(c); if (srgb) t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8; return t; };
+const pill = (S, w, h, r) => { const s = new S(), x = w / 2, y = h / 2; s.moveTo(-x + r, -y); s.lineTo(x - r, -y); s.absarc(x - r, -y + r, r, -Math.PI / 2, 0); s.lineTo(x, y - r); s.absarc(x - r, y - r, r, 0, Math.PI / 2); s.lineTo(-x + r, y); s.absarc(-x + r, y - r, r, Math.PI / 2, Math.PI); s.lineTo(-x, -y + r); s.absarc(-x + r, -y + r, r, Math.PI, 1.5 * Math.PI - .02); return s; };
+const ring = (pts, n = 160) => new T.LatheGeometry(new T.SplineCurve(pts.map(p => new T.Vector2(...p))).getPoints(48), n).rotateX(Math.PI / 2);
+const grime = (g, w, h, n, a) => { for (let i = 0; i < n; i++) { g.fillStyle = `rgba(70,45,15,${Math.random() * a})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, Math.random() * 1.6 + .3, 0, 7); g.fill(); } };
+
+// ---------- wear and tear, painted from a fixed seed so it's always the same old oven ----------
+let sd = 1;
+const reseed = n => { sd = n; };
+const rnd = () => { sd = sd + 0x6D2B79F5 | 0; let t = Math.imul(sd ^ sd >>> 15, 1 | sd); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const ranged = (a, b) => a + rnd() * (b - a);
+function blob(x, y, rad, rough = .3, tall = 1, jag = 0) { // irregular closed outline
+  const k = 26, p = new Path2D(), f = [rnd() * 7, rnd() * 7, rnd() * 7];
+  const a = [...Array(k)].map((_, i) => { const t = i / k * 2 * Math.PI, q = rad * (1 + rough * (.3 * Math.sin(2 * t + f[0]) + .22 * Math.sin(3 * t + f[1]) + .12 * Math.sin(5 * t + f[2])) + jag * (rnd() - .5)); return [x + Math.cos(t) * q, y + Math.sin(t) * q * tall]; });
+  const mid = i => [(a[i % k][0] + a[(i + 1) % k][0]) / 2, (a[i % k][1] + a[(i + 1) % k][1]) / 2];
+  p.moveTo(...mid(0)); for (let i = 1; i <= k; i++) p.quadraticCurveTo(...a[i % k], ...mid(i)); p.closePath(); return p;
+}
+// Three matching pictures: colour, surface (red = gloss, green = roughness) and height.
+function age(w, h, px, parts, quiet) {
+  const mk = bg => { const g = cv(w * px, h * px, (g, W, H) => { g.fillStyle = bg; g.fillRect(0, 0, W, H); }).getContext('2d'); g.setTransform(px, 0, 0, -px, w * px / 2, h * px / 2); return g; };
+  const C = mk('#efede6'), S = mk('rgb(255,20,0)'), B = mk('rgb(128,128,128)');
+  const free = (x, y, m) => !quiet.some(q => Math.abs(x - q[0]) < q[2] + m && Math.abs(y - q[1]) < q[3] + m);
+  const rx = () => ranged(-w / 2, w / 2), ry = () => ranged(-h / 2, h / 2);
+  C.globalCompositeOperation = 'multiply';
+  const glow = (g, x, y, q, c, a) => { const d = g.createRadialGradient(x, y, 0, x, y, q); d.addColorStop(0, `rgba(${c},${a})`); d.addColorStop(1, `rgba(${c},0)`); g.fillStyle = d; g.fillRect(x - q, y - q, 2 * q, 2 * q); };
+  // heat yellowing and greasy film
+  reseed(11);
+  for (let i = 0; i < 60; i++) glow(C, rx(), ry(), ranged(.8, 3.6), '196,150,78', ranged(.015, .06));
+  for (let i = 0; i < 40; i++) glow(S, rx(), ry(), ranged(.5, 2), '150,120,0', ranged(.1, .35));
+  // grime that a sponge never reaches, packed around the trim
+  C.lineJoin = S.lineJoin = 'round';
+  for (const t of parts) for (let i = 0; i < 9; i++) {
+    C.save(); C.translate(0, -i * .012); C.lineWidth = .06 + i * .085; C.strokeStyle = `rgba(112,76,36,${.075 - i * .0068})`; C.stroke(t.path); C.restore();
+    S.lineWidth = .06 + i * .06; S.strokeStyle = 'rgba(110,150,0,.10)'; S.stroke(t.path);
+  }
+  for (const t of parts) for (let i = 0; i < 10; i++) { const [x, y] = t.edge(rnd()); C.fillStyle = `rgba(82,46,16,${ranged(.1, .5)})`; C.fill(blob(x + ranged(-.12, .12), y + ranged(-.16, .06), ranged(.008, .035), .6)); }
+  // baked-on food: thin amber centre, dark crusty rim
+  const crust = (x, y, q, a, tall = 1) => {
+    const p = blob(x, y, q, .55, tall), big = q > .05;
+    glow(C, x, y, q * 1.9, '196,146,74', a * .22);
+    C.fillStyle = `rgba(186,124,54,${a * .42})`; C.fill(p);
+    C.save(); C.clip(p); // colour gathers toward the edge as a spill dries
+    for (const [l, e] of [[1.1, .10], [.7, .12], [.4, .16], [.2, .22]]) { C.lineWidth = q * l; C.strokeStyle = `rgba(112,58,20,${a * e})`; C.stroke(p); }
+    if (big) for (let i = 0; i < 5; i++) glow(C, x + ranged(-q, q) * .8, y + ranged(-q, q) * .8 * tall, q * ranged(.2, .6), '84,42,14', a * ranged(.1, .45));
+    if (big) for (let i = 0; i < 14; i++) { C.fillStyle = `rgba(60,30,12,${rnd() * a * .5})`; C.fill(blob(x + ranged(-q, q), y + ranged(-q, q) * tall, ranged(.004, .012), .6)); }
+    C.restore();
+    S.fillStyle = `rgba(120,95,0,${.35 + a * .35})`; S.fill(p);
+    B.fillStyle = `rgba(165,165,165,${a * .7})`; B.fill(p); B.lineWidth = .02; B.strokeStyle = `rgba(200,200,200,${a * .7})`; B.stroke(p);
+  };
+  // a few spatter events: big drops in the middle, fine spray flung outward
+  reseed(23);
+  for (const [x, y, n, spread] of [[-.40, -.27, 6, .55], [.40, -.45, 7, .7]])
+    for (let i = 0; i < n; i++) {
+      const t = ranged(0, 6.28), d = spread * Math.sqrt(-Math.log(1 - rnd() * .95)) * .7, q = Math.max(.014, .12 * rnd() ** 4 / (.55 + d * .7)), X = x * w + Math.cos(t) * d, Y = y * h + Math.sin(t) * d;
+      if (free(X, Y, q)) crust(X, Y, q, ranged(.2, .5));
+    }
+  for (let i = 0; i < 14; i++) { const x = rx(), y = ry(); if (free(x, y, 0)) crust(x, y, ranged(.008, .022), ranged(.15, .45)); }
+  // greasy runs that dried on the way down
+  const run = (x, y, len, a, c = '178,120,54') => {
+    const W = ranged(.03, .065), f = ranged(0, 7), g = ranged(.02, .05), at = k => x + Math.sin(k * 5 + f) * g * k;
+    for (let i = 0; i < 160; i++) { const k = i / 160, q = W * (1.15 - k * .4 + .18 * Math.sin(k * 17 + f)); glow(C, at(k), y - len * k, q * 1.5, c, a * (.05 + .06 * k)); if (i % 4 === 0) glow(S, at(k), y - len * k, q, '150,80,0', .25); }
+    const e = at(1); glow(C, e, y - len, W * 1.9, '120,66,24', a * .5); glow(C, e, y - len - W * .5, W * .9, '84,44,16', a * .4);
+  };
+  reseed(5);
+  for (const t of parts) for (const [u, l, a] of t.runs) { const [x, y] = t.edge(u); run(x, y, l, a); }
+  // scouring-pad scratches, in swipes
+  reseed(71);
+  for (let k = 0; k < 9; k++) { const x = rx(), y = ry(), t = ranged(-.7, .7), L = ranged(.6, 2.2);
+    for (let i = 0; i < 16; i++) { const a = x + ranged(-.7, .7), b = y + ranged(-.45, .45), v = t + ranged(-.12, .12), q = L * ranged(.3, 1), al = ranged(.05, .3);
+      for (const [g, c] of [[C, `rgba(120,112,100,${al})`], [S, `rgba(120,120,0,${al * 2})`]]) { g.strokeStyle = c; g.lineWidth = ranged(.004, .012); g.beginPath(); g.moveTo(a, b); g.quadraticCurveTo(a + Math.cos(v) * q / 2, b + Math.sin(v) * q / 2 + .05, a + Math.cos(v) * q, b + Math.sin(v) * q); g.stroke(); } } }
+  // chips knocked through to the iron, rusting at the edges
+  const chip = (x, y, q) => {
+    run(x, y, q * ranged(2, 4), .1, '176,98,42'); glow(C, x, y, q * 2, '170,96,44', .25);
+    C.globalCompositeOperation = S.globalCompositeOperation = 'source-over';
+    const st = sd, outer = blob(x, y, q * 1.25, .6, .85, .2); sd = st; const inner = blob(x, y, q, .6, .85, .2);
+    C.fillStyle = '#c9c4b8'; C.fill(outer); C.fillStyle = '#23211f'; C.fill(inner);
+    C.save(); C.clip(inner); for (let i = 0; i < 40; i++) { C.fillStyle = `rgba(${rnd() < .5 ? '122,58,22' : '74,36,18'},${ranged(.2, .8)})`; const t = ranged(0, 6.28), d = q * ranged(.45, 1.1); C.fill(blob(x + Math.cos(t) * d, y + Math.sin(t) * d, q * ranged(.05, .28), .8)); } C.restore();
+    C.globalCompositeOperation = 'multiply';
+    S.fillStyle = 'rgb(0,215,0)'; S.fill(outer); B.fillStyle = '#5a5a5a'; B.fill(outer); B.fillStyle = '#101010'; B.fill(inner);
+  };
+  reseed(40);
+  for (const t of parts) for (const [u, q] of t.chips) { const [x, y] = t.edge(u); chip(x, y, q); }
+  for (const [x, y, q] of [[.494, .17, .09]]) if (free(x * w, y * h, q)) chip(x * w, y * h, q);
+  return [C, S, B].map((g, i) => { const t = tex(g.canvas, i === 0); t.repeat.set(1 / w, 1 / h); t.offset.set(.5, .5); return t; });
+}
+
+const world = new T.Scene(), stage = new T.Group();
+world.add(stage);
+
+// ---------- number drums: real cylinders with ten printed digits ----------
+const WIN = [4.3, 3.05], CELL = 3.35, R = CELL * 10 / (2 * Math.PI), DW = 2.1;
+const drumGeo = (() => {
+  const g = new T.PlaneGeometry(1, 1, 1, 180), p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const a = uv.getY(i) * 2 * Math.PI;
+    p.setXYZ(i, p.getX(i) * DW, R * Math.sin(a), R * Math.cos(a)); n.setXYZ(i, 0, Math.sin(a), Math.cos(a));
+  }
+  return g;
+})();
+function drum(blankZero) {
+  const c = cv(256, 4096, (g, w, h) => {
+    g.fillStyle = '#efe3c4'; g.fillRect(0, 0, w, h);
+    grime(g, w, h, 5000, .3);
+    g.fillStyle = '#14110e'; g.font = `600 335px ${SANS}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    for (let n = 0; n <= 10; n++) if (n % 10 || !blankZero) g.fillText(n % 10, w / 2, h - n * h / 10 + 119);
+    const e = g.createLinearGradient(0, 0, w, 0);
+    e.addColorStop(0, '#5a4524aa'); e.addColorStop(.05, '#5a452400'); e.addColorStop(.95, '#5a452400'); e.addColorStop(1, '#5a4524aa');
+    g.fillStyle = e; g.fillRect(0, 0, w, h);
+  });
+  const t = tex(c); t.wrapT = T.RepeatWrapping;
+  const o = mesh(drumGeo, real(new T.MeshPhysicalMaterial({ map: t, roughness: .5, clearcoat: .35, clearcoatRoughness: .35 }), { peel: .01 }));
+  o.position.z = -.42 - R;
+  return o;
+}
+const frameGeo = (() => {
+  const s = pill(T.Shape, WIN[0] + .32, WIN[1] + .32, .36); s.holes.push(pill(T.Path, WIN[0] + .12, WIN[1] + .12, .26));
+  return new T.ExtrudeGeometry(s, { depth: .1, bevelThickness: .17, bevelSize: .15, bevelSegments: 10, curveSegments: 20 });
+})();
+function readout(blankZero) {
+  const g = new T.Group(), a = drum(blankZero), b = drum(false);
+  a.position.x = -DW / 2 - .03; b.position.x = DW / 2 + .03;
+  const pane = mesh(new T.PlaneGeometry(...WIN), glass(.03), false); pane.position.z = .1; pane.renderOrder = 5;
+  const bar = mesh(new T.CylinderGeometry(.055, .055, WIN[1] + .2, 20), chrome); bar.position.z = -.22;
+  g.add(a, b, bar, mesh(frameGeo, chrome), pane);
+  g.drums = [a, b];
+  return g;
+}
+const hours = readout(true), minutes = readout(false), drums = [...hours.drums, ...minutes.drums];
+
+// ---------- 24-hour dial ----------
+const dial = new T.Group();
+const face = tex(cv(2048, 2048, (g, w) => {
+  const c = w / 2, u = w / 8; // one world unit = w/8
+  g.fillStyle = '#f0e4c8'; g.fillRect(0, 0, w, w);
+  const v = g.createRadialGradient(c, c, u * 2.4, c, c, u * 4); v.addColorStop(0, '#c9a86000'); v.addColorStop(1, '#8a5a2068');
+  g.fillStyle = v; g.fillRect(0, 0, w, w); grime(g, w, w, 3500, .2); reseed(9);
+  for (let i = 0; i < 60; i++) { const x = rnd() * w, y = rnd() * w, q = ranged(8, 40) * (i < 9 ? 12 : 1), d = g.createRadialGradient(x, y, 0, x, y, q), a = i < 9 ? ranged(.04, .1) : ranged(.05, .22); d.addColorStop(0, `rgba(150,98,36,${a})`); d.addColorStop(.5, `rgba(150,98,36,${a * .45})`); d.addColorStop(1, 'rgba(150,98,36,0)'); g.fillStyle = d; g.fillRect(0, 0, w, w); }
+  g.translate(c, c); g.fillStyle = '#17130f';
+  const rot = hr => (hr - HOUR - MINUTE / 60) * Math.PI / 12;
+  for (let q = 0; q < 96; q++) { const big = q % 4 === 0, a = rot(q / 4); g.save(); g.rotate(a); g.fillRect(big ? -10 : -4, -u * 3.82, big ? 20 : 8, u * (big ? .4 : .22)); g.restore(); }
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const [hr, s] of [[8, '8'], [10, '10'], [12, '12pm'], [14, '2'], [16, '4'], [18, '6'], [20, '8'], [22, '10'], [24, '12am'], [26, '2']]) {
+    const a = rot(hr), r = u * (s.length > 2 ? 2.93 : 3.05); g.font = `600 ${s.length > 2 ? 92 : 122}px ${SANS}`; g.fillText(s, Math.sin(a) * r, -Math.cos(a) * r);
+  }
+  g.fillStyle = '#b3170d'; g.beginPath(); g.moveTo(-72, -u * 3.86); g.lineTo(72, -u * 3.86); g.lineTo(0, -u * 3.24); g.fill();
+  g.font = `600 136px ${SANS}`; g.fillText('5:30', 0, -u * 2.86);
+}));
+const plate = mesh(new T.CircleGeometry(4, 128), real(new T.MeshPhysicalMaterial({ map: face, roughness: .6, clearcoat: .5, clearcoatRoughness: .25 }), { peel: .008, wave: .02 }));
+plate.position.z = .04;
+const bezel = mesh(ring([[4.62, -.02], [4.62, .12], [4.55, .36], [4.36, .52], [4.16, .46], [4.04, .3], [3.93, .2], [3.9, .03]]), chrome);
+const wedge = mesh(new T.BufferGeometry(), red); wedge.position.z = .06;
+const hand = new T.Group();
+{
+  const s = new T.Shape(); s.moveTo(-.1, -.75); s.lineTo(-.045, 2.55); s.lineTo(0, 2.8); s.lineTo(.045, 2.55); s.lineTo(.1, -.75);
+  const p = mesh(new T.ExtrudeGeometry(s, { depth: .02, bevelThickness: .035, bevelSize: .03, bevelSegments: 5 }), black); p.position.z = .25;
+  hand.add(p);
+}
+const hub = mesh(ring([[.5, .1], [.5, .3], [.45, .39], [.3, .45], [.001, .47]], 64), chrome);
+const cap = mesh(ring([[4.0, .32], [3.4, .47], [2.2, .66], [1, .76], [.001, .78]]), glass(0), false); cap.renderOrder = 6;
+cap.material.side = T.DoubleSide;
+dial.add(plate, bezel, wedge, hand, hub, cap);
+
+// ---------- lettering printed on the enamel ----------
+function print(w, h) {
+  const c = cv(w * 110, h * 110, () => {}), t = tex(c);
+  const o = mesh(new T.PlaneGeometry(w, h), real(new T.MeshPhysicalMaterial({ map: t, transparent: true, depthWrite: false, ...gloss }), coat), false);
+  o.position.z = .006;
+  o.write = lines => {
+    const key = lines.join('|'); if (o.key === key) return false; o.key = key;
+    const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
+    g.fillStyle = '#1d1a17'; g.font = `600 ${o.size || 62}px ${SANS}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    lines.forEach((s, i) => g.fillText(s, c.width / 2, c.height * (i + .5) / lines.length));
+    // years of wiping have worn the print
+    reseed(lines[0].length); g.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < c.width / 3; i++) { g.fillStyle = `rgba(0,0,0,${rnd() * .8})`; g.beginPath(); g.arc(rnd() * c.width, rnd() * c.height, rnd() * 1.4, 0, 7); g.fill(); }
+    if (lines.length === 1) for (let i = 0; i < c.width / 40; i++) { const x = rnd() * c.width, y = rnd() * c.height; g.strokeStyle = `rgba(0,0,0,${rnd() * .7})`; g.lineWidth = .6 + rnd(); g.beginPath(); g.moveTo(x, y); g.lineTo(x + 30 + rnd() * 60, y + (rnd() - .5) * 26); g.stroke(); }
+    g.globalCompositeOperation = 'source-over';
+    t.needsUpdate = true; return true;
+  };
+  return o;
+}
+const lh = print(4, .8), lm = print(4, .8), info = print(10.4, 1.8);
+lh.size = lm.size = 66; lh.write(['hours']); lm.write(['minutes']);
+stage.add(hours, minutes, dial, lh, lm, info);
+
+// ---------- layout ----------
+const cam = new T.PerspectiveCamera(); let vw, vh, panel;
+function layout() {
+  const w = innerWidth, h = innerHeight, asp = w / h, wide = asp > .95;
+  const [bw, bh] = wide ? [22.5, 11] : [11.5, 17.8];
+  vh = Math.max(bh, bw / asp); vw = vh * asp;
+  BEND.value = wide ? 1 : 2.1; // narrow screens see less of the sheet, so crown it more
+  const at = (o, x, y) => { o.position.x = x; o.position.y = y; };
+  if (wide) {
+    at(dial, -5.6, 0); const x = 5.4;
+    at(hours, x - 2.7, 1.5); at(minutes, x + 2.7, 1.5); at(lh, x - 2.7, -.95); at(lm, x + 2.7, -.95); at(info, x, -2.9);
+  } else {
+    const e = Math.min(vh - bh, 7) / 5, t = bh / 2 + e * 1.6;
+    at(hours, -2.7, t - 2.4); at(minutes, 2.7, t - 2.4); at(lh, -2.7, t - 4.8); at(lm, 2.7, t - 4.8);
+    at(dial, 0, t - 10.3 - e * .8); at(info, 0, t - 16.2 - e * 1.6);
+  }
+  // Enamel sheet with openings cut for the drums.
+  if (panel) { stage.remove(panel); panel.geometry.dispose(); }
+  const s = pill(T.Shape, vw + 16, vh + 16, .5);
+  for (const o of [hours, minutes]) { const p = pill(T.Path, WIN[0] + .1, WIN[1] + .1, .25).getPoints(12).map(q => q.add(new T.Vector2(o.position.x, o.position.y))); s.holes.push(new T.Path(p)); }
+  const around = (o, runs, chips) => { // outline of a drum frame
+    const a = WIN[0] / 2 + .3, b = WIN[1] / 2 + .3, { x, y } = o.position, path = new Path2D(); path.roundRect(x - a, y - b, 2 * a, 2 * b, .45);
+    const P = 4 * (a + b), edge = u => { let d = u * P; if (d < 2 * a) return [x - a + d, y - b]; d -= 2 * a; if (d < 2 * b) return [x + a, y - b + d]; d -= 2 * b; if (d < 2 * a) return [x + a - d, y + b]; d -= 2 * a; return [x - a, y + b - d]; };
+    return { path, edge, runs, chips };
+  };
+  const { x: dx, y: dy } = dial.position, circle = new Path2D(); circle.arc(dx, dy, 4.62, 0, 7);
+  const parts = [around(hours, [], [[.004, .06]]), around(minutes, [], [[.285, .075]]),
+    { path: circle, edge: u => [dx + 4.62 * Math.cos(u * 2 * Math.PI), dy + 4.62 * Math.sin(u * 2 * Math.PI)], runs: [[.835, .8, .3]], chips: [] }];
+  const quiet = [[lh, 1.1, .3], [lm, 1.4, .3], [info, 3.9, .95]].map(([o, a, b]) => [o.position.x, o.position.y, a, b]);
+  for (const k of ['map', 'roughnessMap', 'bumpMap']) enamel[k]?.dispose();
+  const [col, surf, bump] = age(vw + .4, vh + .4, Math.min(110, 2600 / Math.max(vw, vh)), parts, quiet);
+  Object.assign(enamel, { map: col, roughnessMap: surf, clearcoatMap: surf, bumpMap: bump, bumpScale: 2.2, roughness: 1, needsUpdate: true });
+  panel = mesh(new T.ExtrudeGeometry(s, { depth: .3, bevelEnabled: false }), enamel); panel.position.z = -.3;
+  stage.add(panel);
+  gl.setPixelRatio(Math.min(devicePixelRatio, 2.5)); gl.setSize(w, h, false);
+  const b = gl.getDrawingBufferSize(new T.Vector2()); shot.setSize(b.x, b.y); sum.setSize(b.x, b.y);
+  const half = Math.max(vw, vh) / 2 + 3;
+  for (const l of [key, sky]) { Object.assign(l.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 80 }); l.shadow.camera.updateProjectionMatrix(); }
+}
+
+// ---------- the kitchen: what the chrome and glass reflect ----------
+const key = new T.DirectionalLight(), sky = new T.DirectionalLight();
+for (const l of [key, sky]) { l.castShadow = true; l.shadow.mapSize.set(2048, 2048); l.shadow.bias = -.0004; l.shadow.normalBias = .015; world.add(l, l.target); }
+const pm = new T.PMREMGenerator(gl); let look, env;
+const LOOKS = {
+  day:   { win: [9, 10.5, 12], lamp: [2.2, 1.9, 1.5], wall: [.62, .56, .48], ceil: [1.25, 1.2, 1.1], floor: [.16, .11, .07], cab: [.2, .13, .08], key: [3.5, 3.4, 3.2], sky: [.8, .81, .83], from: [-.62, .55, .62], exp: 1.34 },
+  night: { win: [.10, .16, .30], lamp: [26, 19, 12], wall: [.24, .18, .13], ceil: [.55, .42, .3], floor: [.04, .025, .015], cab: [.04, .025, .015], key: [2.9, 2.35, 1.7], sky: [.5, .43, .4], from: [.12, .85, .55], exp: 1.2 },
+};
+function relight() {
+  const th = document.documentElement.dataset.theme;
+  look = LOOKS[(th ? th === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches) ? 'night' : 'day'];
+  const room = new T.Scene(), box = (c, w, h, d, x, y, z) => { const o = new T.Mesh(new T.BoxGeometry(w, h, d), new T.MeshBasicMaterial({ color: new T.Color(...c), side: T.DoubleSide })); o.position.set(x, y, z); room.add(o); };
+  box(look.wall, 24, 14, .2, 0, 0, 14); box(look.wall, .2, 14, 28, -12, 0, 0); box(look.wall, .2, 14, 28, 12, 0, 0); box(look.wall, 24, 14, .2, 0, 0, -14);
+  box(look.ceil, 24, .2, 28, 0, 7, 0); box(look.floor, 24, .2, 28, 0, -5.5, 0);
+  // window with panes, on the left; a doorway and cabinets behind the viewer
+  for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) box(look.win, .1, 3.1, 3.4, -11.7, 3.4 - j * 3.4, 3.6 + i * 3.8);
+  for (const i of [0, 1]) box(look.win.map(v => v * .75), 2.3, 5.6, .1, -8.4 + i * 2.6, 1.6, 13.7);
+  box(look.cab, 9, 4, 1.4, 6.5, 4.4, 13); box(look.cab, 13, 3.6, 2, 5, -3.6, 12.6); box(look.wall.map(v => v * 1.8), 13.2, .16, 2.2, 5, -1.7, 12.5);
+  box(look.cab.map(v => v * .5), 2.4, 7.5, .1, -1, -1.6, 13.8);
+  box(look.lamp, 7, .1, .7, 0, 6.6, 3);
+  env?.dispose(); env = pm.fromScene(room, .02, .1, 60); world.environment = env.texture;
+}
+
+// ---------- camera with film-style multiple exposure ----------
+const opt = { type: T.HalfFloatType, minFilter: T.NearestFilter, magFilter: T.NearestFilter };
+const shot = new T.WebGLRenderTarget(4, 4, opt), sum = new T.WebGLRenderTarget(4, 4, { ...opt, depthBuffer: false });
+const quad = new T.Mesh(new T.PlaneGeometry(2, 2)), flat = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), dark = new T.Scene(); dark.add(quad); quad.frustumCulled = false;
+const VS = 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}';
+const addMat = new T.ShaderMaterial({ uniforms: { t: { value: shot.texture } }, vertexShader: VS, fragmentShader: 'varying vec2 u;uniform sampler2D t;void main(){gl_FragColor=vec4(min(texture2D(t,u).rgb,vec3(14.)),1.);}', blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneFactor, depthTest: false, depthWrite: false });
+const develop = new T.ShaderMaterial({ uniforms: { t: { value: sum.texture }, n: { value: 1 }, e: { value: 1 } }, vertexShader: VS, depthTest: false, depthWrite: false, fragmentShader: `
+  varying vec2 u;uniform sampler2D t;uniform float n,e;
+  float r(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+  void main(){vec3 c=texture2D(t,u).rgb/n*e;vec2 q=u-.5;c*=(1.-dot(q,q)*.5)*(1.+dot(q,vec2(-.38,.34)));
+  c*=.72;c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);
+  c=mix(12.92*c,1.055*pow(max(c,0.),vec3(1./2.4))-.055,step(.0031308,c));
+  c+=(r(gl_FragCoord.xy)+r(gl_FragCoord.yx+7.)-1.)*.014;gl_FragColor=vec4(c,1.);}` });
+let n = 0;
+const seq = k => [(k * .7548776662) % 1, (k * .5698402910) % 1, (k * .8191725134) % 1, (k * .6710436067) % 1];
+function expose() {
+  const [a, b, c, d] = seq(n + 1), v = new T.Vector3();
+  // main light: a point somewhere on the window (or the hood lamp at night)
+  v.set(...look.from).normalize(); v.x += (a - .5) * .5; v.y += (b - .5) * .42; v.z += (c - .5) * .15; v.normalize();
+  key.position.copy(v).multiplyScalar(40); key.color.setRGB(...look.key); key.intensity = 1;
+  // fill: a random direction across the whole room, which darkens corners and crevices
+  const r = Math.sqrt(c), p = d * 2 * Math.PI, z = Math.sqrt(1 - c); v.set(r * Math.cos(p), r * Math.sin(p), Math.max(z, .12)).normalize();
+  sky.position.copy(v).multiplyScalar(40); sky.color.setRGB(...look.sky); sky.intensity = (1.15 + v.y * .35) / Math.max(v.z, .2);
+  const b2 = shot;
+  cam.fov = 2 * Math.atan(vh / 2 / D) * 180 / Math.PI; cam.aspect = vw / vh; cam.near = 10; cam.far = 80;
+  cam.position.set(EYE[0], EYE[1], D); cam.updateProjectionMatrix();
+  // Shift lens: view from an angle while keeping the panel square to the frame.
+  const m = cam.projectionMatrix.elements; m[8] = -m[0] * EYE[0] / D + (a - .5) * 2.4 / b2.width; m[9] = -m[5] * EYE[1] / D + (b - .5) * 2.4 / b2.height;
+  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+  gl.setRenderTarget(shot); gl.autoClear = true; gl.render(world, cam);
+  gl.setRenderTarget(sum); gl.autoClear = n === 0; if (!n) { gl.setClearColor(0, 0); gl.clear(); } quad.material = addMat; gl.autoClear = false; gl.render(dark, flat);
+  n++;
+}
+function print2screen() { develop.uniforms.n.value = n; develop.uniforms.e.value = look.exp; quad.material = develop; gl.setRenderTarget(null); gl.render(dark, flat); }
+
+// ---------- moving parts ----------
+const still = matchMedia('(prefers-reduced-motion:reduce)');
+const pos = [0, 0, 0, 0], from = [0, 0, 0, 0], goal = [0, 0, 0, 0]; let turn = 0, tFrom = 0, tGoal = 0, start = 0, moving = false, busy = false, shown = '';
+function set(k) {
+  drums.forEach((o, i) => { pos[i] = from[i] + (goal[i] - from[i]) * k; o.rotation.x = pos[i] * Math.PI / 5; });
+  turn = tFrom + (tGoal - tFrom) * k; hand.rotation.z = -turn * Math.PI / 180;
+  const left = Math.max(.01, Math.min(359.9, 360 - turn)) * Math.PI / 180, s = new T.Shape();
+  s.moveTo(0, 0); s.absarc(0, 0, 2.45, Math.PI / 2, Math.PI / 2 + left); s.lineTo(0, 0);
+  wedge.geometry.dispose(); wedge.geometry = new T.ExtrudeGeometry(s, { depth: .035, bevelThickness: .012, bevelSize: .012, bevelSegments: 2, curveSegments: 90 });
+}
+onTick = () => {
+  const s = state, k = `${s.h}:${s.m}|${s.time}`; if (k === shown) return; shown = k;
+  [Math.floor(s.h / 10), s.h % 10, Math.floor(s.m / 10), s.m % 10].forEach((d, i) => { from[i] = pos[i]; let q = ((d - pos[i]) % 10 + 10) % 10; if (q > 5) q -= 10; goal[i] = pos[i] + q; });
+  tFrom = turn; tGoal = s.turn; info.write([s.line, s.time]);
+  start = performance.now(); moving = true; wake();
+};
+const wake = () => { n = 0; if (!busy) { busy = true; requestAnimationFrame(frame); } };
+function frame(now) {
+  if (moving) {
+    const t = still.matches ? 1 : Math.min(1, Math.max(0, now - start) / 1300), c = 1.1;
+    set(1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2); n = 0; if (t === 1) moving = false;
+  }
+  for (let i = 0; i < 4; i++) expose();
+  print2screen(); canvas.classList.add('on');
+  if (moving || n < SHOTS) requestAnimationFrame(frame); else busy = false;
+}
+layout(); relight(); set(0); onTick();
+addEventListener('resize', () => { layout(); wake(); });
+const theme = () => { relight(); wake(); };
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change', theme);
+const mo = new MutationObserver(theme); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); canvas.classList.remove('on'); });
+canvas.addEventListener('webglcontextrestored', () => { layout(); relight(); wake(); });
+</script>
+</body>
+</html>
