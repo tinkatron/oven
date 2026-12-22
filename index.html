@@ -22,11 +22,13 @@
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:500 19px/1.35 Jost,Futura,"Century Gothic",sans-serif;overflow:hidden}
-/* Plain readout: shown while the picture loads, and if the phone can't draw 3D. */
-main{height:100%;display:grid;place-content:center;text-align:center;gap:14px;padding:16px}
+/* Plain readout: only seen if the phone can't draw the 3D picture. */
+main{opacity:0;height:100%;display:grid;place-content:center;text-align:center;gap:14px;padding:16px}
 #left{margin:0;font-size:clamp(56px,19vw,110px);font-weight:600;line-height:1}
 #left small{font-size:.3em;margin:0 .5em 0 .15em}
 p{margin:0}p span{display:block}
+#cover{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+.plain main{opacity:1}.plain #cover,#cover:not([src]){display:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;opacity:0;transition:opacity .25s}
 canvas.on{opacity:1}
 </style>
@@ -36,7 +38,21 @@ canvas.on{opacity:1}
   <p id="left" role="timer"><span style="display:inline" id="h">--</span><small>hours</small><span style="display:inline" id="m">--</span><small>minutes</small></p>
   <p><span id="when">Oven turns on at 5:30 AM</span><span id="now"></span></p>
 </main>
+<img id="cover" alt="" aria-hidden="true" decoding="sync">
 <canvas id="photo" aria-hidden="true"></canvas>
+<script>
+  // ---- Opening picture. The 3D takes a moment to start, so show a saved photo of the panel
+  // with blank cards until it's ready. Change LOOK whenever the design changes. ----
+  const LOOK = 'oven-look-3';
+  const coverKey = () => `${LOOK}:${matchMedia('(prefers-color-scheme:dark)').matches ? 'night' : 'day'}:${innerWidth > innerHeight * .95 ? 'wide' : 'tall'}`;
+  const savedCover = () => { try { return JSON.parse(localStorage.getItem(coverKey())); } catch { return null; } };
+  const showCover = () => { const c = savedCover(), i = document.getElementById('cover'); if (c) i.src = c.src; else i.removeAttribute('src'); };
+  showCover();
+  const root = document.documentElement, drawn = () => document.getElementById('photo').className === 'on';
+  const plainIfStuck = ms => setTimeout(() => { if (!drawn()) root.classList.add('plain'); }, ms);
+  plainIfStuck(6000);
+  addEventListener('error', () => plainIfStuck(0));
+</script>
 
 <script>
   // ---- Time. Kept apart from the picture so the numbers work even if 3D doesn't. ----
@@ -84,7 +100,7 @@ canvas.on{opacity:1}
   navigator.serviceWorker?.register('sw.js').catch(() => {});
 </script>
 
-<script type="module">
+<script type="module" onerror="plainIfStuck(0)">
 import * as T from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 
 const SHOTS = 96;          // exposures averaged into the finished picture
@@ -265,27 +281,29 @@ const digitFace = ch => faces[ch] ||= card({ map: tex(cv(512, 1134, (g, w, h) =>
   reseed(ch.charCodeAt(0) * 7); for (let i = 0; i < 700; i++) { g.fillStyle = rnd() < .5 ? `rgba(255,250,240,${rnd() * .12})` : `rgba(90,65,35,${rnd() * .16})`; g.beginPath(); g.arc(rnd() * w, rnd() * h, rnd() * 2, 0, 7); g.fill(); }
   for (const y of [0, h]) { const d = g.createLinearGradient(0, y, 0, y ? h - 26 : 26); d.addColorStop(0, 'rgba(120,90,50,.22)'); d.addColorStop(1, 'rgba(120,90,50,0)'); g.fillStyle = d; g.fillRect(0, 0, w, h); }
 })) });
-function flap(seq) {
+function flap(seq, spins) {
   const g = new T.Group(), half = (geo, ch, z) => { const o = mesh(geo, [digitFace(ch), edge]); o.position.z = z; g.add(o); return o; };
   // the rest of the pack, peeking out behind
   for (let i = 1; i <= 4; i++) { const a = mesh(topGeo, edge), b = mesh(botGeo, edge); a.position.set(0, .026 * i, -.05 * i); b.position.set(0, -.03 * i, -.05 * i); g.add(a, b); }
-  const top = half(topGeo, seq[0], 0), bot = half(botGeo, seq[0], 0), fall = half(topGeo, seq[0], .012), land = half(botGeo, seq[0], .012);
+  const top = half(topGeo, ' ', 0), bot = half(botGeo, ' ', 0), fall = half(topGeo, ' ', .012), land = half(botGeo, ' ', .012);
   for (const x of [-1, 1]) { const p = mesh(new T.CylinderGeometry(.062, .062, .17, 20).rotateZ(Math.PI / 2), steel); p.position.set(x * (CW / 2 - .01), 0, .02); g.add(p); }
   g.position.z = -.13;
   const put = (o, ch) => { o.material = [digitFace(ch), edge]; };
-  let at = 0, goal = 0, t = 0, on = false, fast = true;
-  const rest = () => { on = false; fall.visible = land.visible = false; put(top, seq[at]); put(bot, seq[at]); };
-  const begin = () => { on = true; t = 0; fast = (goal - at + seq.length) % seq.length > 1; put(fall, seq[at]); put(bot, seq[at]); const nx = seq[(at + 1) % seq.length]; put(top, nx); put(land, nx); };
-  g.to = (ch, jump) => { goal = seq.indexOf(ch); if (jump) { at = goal; rest(); } else if (!on && at !== goal) begin(); };
+  const L = seq.length, ch = i => i < 0 ? ' ' : seq[i], next = () => at < 0 ? (goal - spins + L) % L : (at + 1) % L; // -1 is a blank card
+  let at = -1, goal = 0, t = 0, on = false, fast = true;
+  const rest = () => { on = false; fall.visible = land.visible = false; put(top, ch(at)); put(bot, ch(at)); };
+  const begin = () => { on = true; t = 0; fast = at < 0 || (goal - at + L) % L > 1; const nx = ch(next()); put(fall, ch(at)); put(bot, ch(at)); put(top, nx); put(land, nx); };
+  g.blank = () => { at = -1; rest(); };
+  g.to = (c, jump) => { goal = seq.indexOf(c); if (jump || (at < 0 && !on && c === ' ')) { at = goal; rest(); } else if (!on && at !== goal) begin(); };
   g.step = dt => { // returns true while moving
     if (!on) return false;
     t += dt / (fast ? .105 : .42);
-    if (t >= 1) { at = (at + 1) % seq.length; if (at === goal) { rest(); return false; } begin(); }
+    if (t >= 1) { at = next(); if (at === goal) { rest(); return false; } begin(); }
     const a = Math.min(1, t) ** 1.8 * Math.PI; // speeds up as it falls
     fall.visible = a < Math.PI / 2; land.visible = !fall.visible; fall.rotation.x = a; land.rotation.x = a - Math.PI;
     return true;
   };
-  for (const c of seq) digitFace(c);
+  for (const c of ' ' + seq) digitFace(c);
   rest(); return g;
 }
 const frameGeo = (() => {
@@ -297,7 +315,7 @@ function readout(a, b) {
   const back = mesh(new T.PlaneGeometry(6, 6.4), card({ color: '#0d0c0b' })); back.position.z = -.62;
   g.add(back, a, b, mesh(frameGeo, chrome)); return g; // open front: the cards need room to swing
 }
-const flaps = [flap(' 21'), flap('9876543210'), flap('543210'), flap('9876543210')];
+const flaps = [flap(' 21', 1), flap('9876543210', 3), flap('543210', 3), flap('9876543210', 5)];
 const hours = readout(flaps[0], flaps[1]), minutes = readout(flaps[2], flaps[3]);
 
 // ---------- 24-hour dial ----------
@@ -455,20 +473,44 @@ function print2screen() { develop.uniforms.n.value = n; develop.uniforms.e.value
 
 // ---------- moving parts ----------
 const still = matchMedia('(prefers-reduced-motion:reduce)');
-let last = 0, turn = 0, tFrom = 0, tGoal = 0, start = 0, moving = false, busy = false, shown = '';
+let last = 0, turn = 360, tFrom = 360, tGoal = 0, start = 0, moving = false, busy = false, shown = '';
 function set(k) {
   turn = tFrom + (tGoal - tFrom) * k; hand.rotation.z = -turn * Math.PI / 180;
   const left = Math.max(.01, Math.min(359.9, 360 - turn)) * Math.PI / 180, s = new T.Shape();
   s.moveTo(0, 0); s.absarc(0, 0, 2.0, Math.PI / 2, Math.PI / 2 + left); s.lineTo(0, 0);
   wedge.geometry.dispose(); wedge.geometry = new T.ExtrudeGeometry(s, { depth: .035, bevelThickness: .012, bevelSize: .012, bevelSegments: 2, curveSegments: 90 });
 }
+const deal = jump => { const s = state, d = [s.h > 9 ? Math.floor(s.h / 10) : ' ', s.h % 10, Math.floor(s.m / 10), s.m % 10]; flaps.forEach((f, i) => f.to(String(d[i]), jump)); };
+// Once the picture is finished, quietly photograph the blank panel for the next opening.
+// This is drawn off screen, a little per frame, and gives way to anything else.
+let saving = false, tried = '';
+const coverName = () => `${coverKey()}:${innerWidth}x${innerHeight}`;
+function saveCover() {
+  const c = savedCover(); if (tried === coverName() || (c && c.w === innerWidth && c.h === innerHeight)) return false;
+  saving = true; n = 0;
+  flaps.forEach(f => f.blank()); info.write([state.line, '']); tFrom = tGoal = 360; set(1);
+  return true;
+}
+function endSave() { if (!saving) return; saving = false; deal(true); info.write([state.line, state.time]); tFrom = tGoal = state.turn; set(1); }
+function storeCover() {
+  tried = coverName(); // one try per size and theme, even if the phone won't store it
+  const { width: w, height: h } = shot, out = new T.WebGLRenderTarget(w, h, { depthBuffer: false }), px = new Uint8Array(w * h * 4);
+  develop.uniforms.n.value = n; develop.uniforms.e.value = look.exp; quad.material = develop; gl.setRenderTarget(out); gl.render(dark, flat);
+  gl.readRenderTargetPixels(out, 0, 0, w, h, px); gl.setRenderTarget(null); out.dispose();
+  const full = cv(w, h, g => { const d = g.createImageData(w, h); for (let y = 0; y < h; y++) d.data.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4); g.putImageData(d, 0, 0); });
+  const q = Math.min(1, 1800 / Math.max(w, h)), src = cv(Math.round(w * q), Math.round(h * q), (g, a, b) => g.drawImage(full, 0, 0, a, b)).toDataURL('image/jpeg', .82);
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith('oven-look-') && !k.startsWith(LOOK + ':')) localStorage.removeItem(k);
+    localStorage.setItem(coverKey(), JSON.stringify({ w: innerWidth, h: innerHeight, src })); showCover();
+  } catch {}
+}
 onTick = () => {
   const s = state, k = `${s.h}:${s.m}|${s.time}`; if (k === shown) return; shown = k;
-  const d = [s.h > 9 ? Math.floor(s.h / 10) : ' ', s.h % 10, Math.floor(s.m / 10), s.m % 10]; flaps.forEach((f, i) => f.to(String(d[i]), still.matches));
+  endSave(); deal(still.matches);
   tFrom = turn; tGoal = s.turn; info.write([s.line, s.time]);
   start = last = performance.now(); moving = true; wake();
 };
-const wake = () => { n = 0; if (!busy) { busy = true; requestAnimationFrame(frame); } };
+const wake = () => { endSave(); n = 0; if (!busy) { busy = true; requestAnimationFrame(frame); } };
 function frame(now) {
   if (moving) {
     const t = still.matches ? 1 : Math.min(1, Math.max(0, now - start) / 1300), c = 1.1;
@@ -477,15 +519,16 @@ function frame(now) {
     const flipping = flaps.map(f => f.step(dt)).some(Boolean); if (t === 1 && !flipping) moving = false;
   }
   for (let i = 0; i < 4; i++) expose();
-  print2screen(); canvas.classList.add('on');
-  if (moving || n < SHOTS) requestAnimationFrame(frame); else busy = false;
+  if (saving) { if (n >= SHOTS) { storeCover(); endSave(); } }
+  else { print2screen(); canvas.classList.add('on'); root.classList.remove('plain'); }
+  if (moving || saving || n < SHOTS || saveCover()) requestAnimationFrame(frame); else busy = false;
 }
-layout(); relight(); set(0); onTick();
-addEventListener('resize', () => { layout(); wake(); });
-const theme = () => { relight(); wake(); };
+layout(); relight(); set(1); onTick();
+addEventListener('resize', () => { endSave(); showCover(); layout(); wake(); });
+const theme = () => { endSave(); showCover(); relight(); wake(); };
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change', theme);
 const mo = new MutationObserver(theme); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); canvas.classList.remove('on'); });
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); canvas.classList.remove('on'); plainIfStuck(6000); });
 canvas.addEventListener('webglcontextrestored', () => { layout(); relight(); wake(); });
 </script>
 </body>
