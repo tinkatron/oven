@@ -15,7 +15,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
-<link rel="stylesheet" crossorigin href="https://fonts.googleapis.com/css2?family=Jost:wght@500;600&display=swap">
+<link rel="stylesheet" crossorigin href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600&family=Jost:wght@500;600&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#dcd8cc,#3b342a);--ink:light-dark(#1c1916,#f3ead8)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -89,13 +89,13 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.modul
 
 const SHOTS = 96;          // exposures averaged into the finished picture
 const D = 36;              // camera distance
-const EYE = [-2.2, 4.5];   // camera sits a little left and above, like a person at the stove
+const EYE = [-1.3, 3.6];   // camera sits a little left and above, like a person at the stove
 const canvas = document.getElementById('photo');
 const gl = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 gl.shadowMap.enabled = true;
 gl.shadowMap.type = T.PCFShadowMap;
 await Promise.race([
-  Promise.all([document.fonts.load('600 100px Jost', '0123456789')]),
+  Promise.all([document.fonts.load('600 100px Jost', '0123456789'), document.fonts.load('600 100px "Barlow Condensed"', '0123456789')]),
   new Promise(r => setTimeout(r, 3000)),
 ]).catch(() => {});
 const SANS = 'Jost,Futura,"Century Gothic",sans-serif';
@@ -151,7 +151,7 @@ const black = real(new T.MeshPhysicalMaterial({ color: '#0c0b0a', roughness: .4,
 const mesh = (g, m, cast = true) => { const o = new T.Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; return o; };
 const cv = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d', { willReadFrequently: true }), w, h); return c; };
 const tex = (c, srgb = true) => { const t = new T.CanvasTexture(c); if (srgb) t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8; return t; };
-const pill = (S, w, h, r) => { const s = new S(), x = w / 2, y = h / 2; s.moveTo(-x + r, -y); s.lineTo(x - r, -y); s.absarc(x - r, -y + r, r, -Math.PI / 2, 0); s.lineTo(x, y - r); s.absarc(x - r, y - r, r, 0, Math.PI / 2); s.lineTo(-x + r, y); s.absarc(-x + r, y - r, r, Math.PI / 2, Math.PI); s.lineTo(-x, -y + r); s.absarc(-x + r, -y + r, r, Math.PI, 1.5 * Math.PI - .02); return s; };
+const pill = (S, w, h, r) => { const p = [], N = 16; for (const [x, y, a] of [[w / 2 - r, -h / 2 + r, -90], [w / 2 - r, h / 2 - r, 0], [-w / 2 + r, h / 2 - r, 90], [-w / 2 + r, -h / 2 + r, 180]]) for (let i = 0; i <= N; i++) { const t = (a + 90 * i / N) * Math.PI / 180; p.push(new T.Vector2(x + r * Math.cos(t), y + r * Math.sin(t))); } return new S(p); };
 const ring = (pts, n = 160) => new T.LatheGeometry(new T.SplineCurve(pts.map(p => new T.Vector2(...p))).getPoints(48), n).rotateX(Math.PI / 2);
 const grime = (g, w, h, n, a) => { for (let i = 0; i < n; i++) { g.fillStyle = `rgba(70,45,15,${Math.random() * a})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, Math.random() * 1.6 + .3, 0, 7); g.fill(); } };
 
@@ -238,48 +238,70 @@ function age(w, h, px, parts, quiet) {
 const world = new T.Scene(), stage = new T.Group();
 world.add(stage);
 
-// ---------- number drums: real cylinders with ten printed digits ----------
-const WIN = [4.3, 3.05], CELL = 3.35, R = CELL * 10 / (2 * Math.PI), DW = 2.1;
-const drumGeo = (() => {
-  const g = new T.PlaneGeometry(1, 1, 1, 180), p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
-  for (let i = 0; i < p.count; i++) {
-    const a = uv.getY(i) * 2 * Math.PI;
-    p.setXYZ(i, p.getX(i) * DW, R * Math.sin(a), R * Math.cos(a)); n.setXYZ(i, 0, Math.sin(a), Math.cos(a));
-  }
+// ---------- split-flap cards ----------
+// Each digit is a stack of hinged half-cards. To change, the top half falls over the hinge
+// and its back becomes the new bottom half. Cards count down, so each minute is one flip.
+const WIN = [4.6, 5.1], CW = 2.13, CH = 4.72, GAP = .05, HH = (CH - GAP) / 2;
+const halfGeo = up => {
+  const s = new T.Shape(), x = CW / 2, q = .2, S = up ? 1 : -1, y0 = S * GAP / 2, y1 = S * CH / 2, nick = .09, nh = .3; // notched beside the hinge pin
+  const pts = [[-x + nick, y0], [-x + nick, y0 + S * nh], [-x, y0 + S * nh]];
+  for (let i = 0; i <= 10; i++) { const a = i / 10 * Math.PI / 2; pts.push([-x + q - q * Math.cos(a), y1 - S * (q - q * Math.sin(a))]); }
+  for (let i = 0; i <= 10; i++) { const a = i / 10 * Math.PI / 2; pts.push([x - q + q * Math.sin(a), y1 - S * (q - q * Math.cos(a))]); }
+  pts.push([x, y0 + S * nh], [x - nick, y0 + S * nh], [x - nick, y0]);
+  pts.forEach(([a, b], i) => i ? s.lineTo(a, b) : s.moveTo(a, b));
+  const g = new T.ExtrudeGeometry(s, { depth: .03, bevelThickness: .012, bevelSize: .012, bevelSegments: 2 }), P = g.attributes.position, U = g.attributes.uv;
+  for (let i = 0; i < P.count; i++) U.setXY(i, P.getX(i) / CW + .5, P.getY(i) / CH + .5);
   return g;
-})();
-function drum(blankZero) {
-  const c = cv(256, 4096, (g, w, h) => {
-    g.fillStyle = '#efe3c4'; g.fillRect(0, 0, w, h);
-    grime(g, w, h, 5000, .3);
-    g.fillStyle = '#14110e'; g.font = `600 335px ${SANS}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-    for (let n = 0; n <= 10; n++) if (n % 10 || !blankZero) g.fillText(n % 10, w / 2, h - n * h / 10 + 119);
-    const e = g.createLinearGradient(0, 0, w, 0);
-    e.addColorStop(0, '#5a4524aa'); e.addColorStop(.05, '#5a452400'); e.addColorStop(.95, '#5a452400'); e.addColorStop(1, '#5a4524aa');
-    g.fillStyle = e; g.fillRect(0, 0, w, h);
-  });
-  const t = tex(c); t.wrapT = T.RepeatWrapping;
-  const o = mesh(drumGeo, real(new T.MeshPhysicalMaterial({ map: t, roughness: .5, clearcoat: .35, clearcoatRoughness: .35 }), { peel: .01 }));
-  o.position.z = -.42 - R;
-  return o;
+};
+const topGeo = halfGeo(true), botGeo = halfGeo(false);
+const card = o => real(new T.MeshPhysicalMaterial({ roughness: .6, clearcoat: .3, clearcoatRoughness: .42, ...o }), { peel: .012, wave: .02 });
+const edge = card({ color: '#c9c3b6' }), faces = {};
+const digitFace = ch => faces[ch] ||= card({ map: tex(cv(512, 1134, (g, w, h) => {
+  g.fillStyle = '#f7f4ec'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#0d0c0b'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.translate(0, h / 2); g.scale(1, 1.1); g.translate(0, -h / 2); g.font = `600 1060px "Barlow Condensed","Arial Narrow",${SANS}`;
+  const b = g.measureText('0'); g.fillText(ch, w / 2, h / 2 + (b.actualBoundingBoxAscent - b.actualBoundingBoxDescent) / 2);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  // handling marks and dust
+  reseed(ch.charCodeAt(0) * 7); for (let i = 0; i < 700; i++) { g.fillStyle = rnd() < .5 ? `rgba(255,250,240,${rnd() * .12})` : `rgba(90,65,35,${rnd() * .16})`; g.beginPath(); g.arc(rnd() * w, rnd() * h, rnd() * 2, 0, 7); g.fill(); }
+  for (const y of [0, h]) { const d = g.createLinearGradient(0, y, 0, y ? h - 26 : 26); d.addColorStop(0, 'rgba(120,90,50,.22)'); d.addColorStop(1, 'rgba(120,90,50,0)'); g.fillStyle = d; g.fillRect(0, 0, w, h); }
+})) });
+function flap(seq) {
+  const g = new T.Group(), half = (geo, ch, z) => { const o = mesh(geo, [digitFace(ch), edge]); o.position.z = z; g.add(o); return o; };
+  // the rest of the pack, peeking out behind
+  for (let i = 1; i <= 4; i++) { const a = mesh(topGeo, edge), b = mesh(botGeo, edge); a.position.set(0, .026 * i, -.05 * i); b.position.set(0, -.03 * i, -.05 * i); g.add(a, b); }
+  const top = half(topGeo, seq[0], 0), bot = half(botGeo, seq[0], 0), fall = half(topGeo, seq[0], .012), land = half(botGeo, seq[0], .012);
+  for (const x of [-1, 1]) { const p = mesh(new T.CylinderGeometry(.062, .062, .17, 20).rotateZ(Math.PI / 2), steel); p.position.set(x * (CW / 2 - .01), 0, .02); g.add(p); }
+  g.position.z = -.13;
+  const put = (o, ch) => { o.material = [digitFace(ch), edge]; };
+  let at = 0, goal = 0, t = 0, on = false, fast = true;
+  const rest = () => { on = false; fall.visible = land.visible = false; put(top, seq[at]); put(bot, seq[at]); };
+  const begin = () => { on = true; t = 0; fast = (goal - at + seq.length) % seq.length > 1; put(fall, seq[at]); put(bot, seq[at]); const nx = seq[(at + 1) % seq.length]; put(top, nx); put(land, nx); };
+  g.to = (ch, jump) => { goal = seq.indexOf(ch); if (jump) { at = goal; rest(); } else if (!on && at !== goal) begin(); };
+  g.step = dt => { // returns true while moving
+    if (!on) return false;
+    t += dt / (fast ? .105 : .42);
+    if (t >= 1) { at = (at + 1) % seq.length; if (at === goal) { rest(); return false; } begin(); }
+    const a = Math.min(1, t) ** 1.8 * Math.PI; // speeds up as it falls
+    fall.visible = a < Math.PI / 2; land.visible = !fall.visible; fall.rotation.x = a; land.rotation.x = a - Math.PI;
+    return true;
+  };
+  for (const c of seq) digitFace(c);
+  rest(); return g;
 }
 const frameGeo = (() => {
   const s = pill(T.Shape, WIN[0] + .32, WIN[1] + .32, .36); s.holes.push(pill(T.Path, WIN[0] + .12, WIN[1] + .12, .26));
   return new T.ExtrudeGeometry(s, { depth: .1, bevelThickness: .17, bevelSize: .15, bevelSegments: 10, curveSegments: 20 });
 })();
-function readout(blankZero) {
-  const g = new T.Group(), a = drum(blankZero), b = drum(false);
-  a.position.x = -DW / 2 - .03; b.position.x = DW / 2 + .03;
-  const pane = mesh(new T.PlaneGeometry(...WIN), glass(.03), false); pane.position.z = .1; pane.renderOrder = 5;
-  const bar = mesh(new T.CylinderGeometry(.055, .055, WIN[1] + .2, 20), chrome); bar.position.z = -.22;
-  g.add(a, b, bar, mesh(frameGeo, chrome), pane);
-  g.drums = [a, b];
-  return g;
+function readout(a, b) {
+  const g = new T.Group(); a.position.x = -CW / 2 - .055; b.position.x = CW / 2 + .055;
+  const back = mesh(new T.PlaneGeometry(6, 6.4), card({ color: '#0d0c0b' })); back.position.z = -.62;
+  g.add(back, a, b, mesh(frameGeo, chrome)); return g; // open front: the cards need room to swing
 }
-const hours = readout(true), minutes = readout(false), drums = [...hours.drums, ...minutes.drums];
+const flaps = [flap(' 21'), flap('9876543210'), flap('543210'), flap('9876543210')];
+const hours = readout(flaps[0], flaps[1]), minutes = readout(flaps[2], flaps[3]);
 
 // ---------- 24-hour dial ----------
-const dial = new T.Group();
+const dial = new T.Group(), K = .68; dial.scale.setScalar(K);
 const face = tex(cv(2048, 2048, (g, w) => {
   const c = w / 2, u = w / 8; // one world unit = w/8
   g.fillStyle = '#f0e4c8'; g.fillRect(0, 0, w, w);
@@ -288,13 +310,13 @@ const face = tex(cv(2048, 2048, (g, w) => {
   for (let i = 0; i < 60; i++) { const x = rnd() * w, y = rnd() * w, q = ranged(8, 40) * (i < 9 ? 12 : 1), d = g.createRadialGradient(x, y, 0, x, y, q), a = i < 9 ? ranged(.04, .1) : ranged(.05, .22); d.addColorStop(0, `rgba(150,98,36,${a})`); d.addColorStop(.5, `rgba(150,98,36,${a * .45})`); d.addColorStop(1, 'rgba(150,98,36,0)'); g.fillStyle = d; g.fillRect(0, 0, w, w); }
   g.translate(c, c); g.fillStyle = '#17130f';
   const rot = hr => (hr - HOUR - MINUTE / 60) * Math.PI / 12;
-  for (let q = 0; q < 96; q++) { const big = q % 4 === 0, a = rot(q / 4); g.save(); g.rotate(a); g.fillRect(big ? -10 : -4, -u * 3.82, big ? 20 : 8, u * (big ? .4 : .22)); g.restore(); }
+  for (let q = 0; q < 96; q++) { const big = q % 4 === 0, a = rot(q / 4); if (q % 2) continue; g.save(); g.rotate(a); g.fillRect(big ? -13 : -6, -u * 3.82, big ? 26 : 12, u * (big ? .44 : .24)); g.restore(); }
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  for (const [hr, s] of [[8, '8'], [10, '10'], [12, '12pm'], [14, '2'], [16, '4'], [18, '6'], [20, '8'], [22, '10'], [24, '12am'], [26, '2']]) {
-    const a = rot(hr), r = u * (s.length > 2 ? 2.93 : 3.05); g.font = `600 ${s.length > 2 ? 92 : 122}px ${SANS}`; g.fillText(s, Math.sin(a) * r, -Math.cos(a) * r);
+  for (const [hr, s] of [[8, '8'], [12, '12pm'], [16, '4'], [20, '8'], [24, '12am']]) {
+    const a = rot(hr), r = u * (s.length > 2 ? 2.8 : 2.95); g.font = `600 ${s.length > 2 ? 116 : 176}px ${SANS}`; g.fillText(s, Math.sin(a) * r, -Math.cos(a) * r);
   }
   g.fillStyle = '#b3170d'; g.beginPath(); g.moveTo(-72, -u * 3.86); g.lineTo(72, -u * 3.86); g.lineTo(0, -u * 3.24); g.fill();
-  g.font = `600 136px ${SANS}`; g.fillText('5:30', 0, -u * 2.86);
+  g.font = `600 176px ${SANS}`; g.fillText('5:30', 0, -u * 2.76);
 }));
 const plate = mesh(new T.CircleGeometry(4, 128), real(new T.MeshPhysicalMaterial({ map: face, roughness: .6, clearcoat: .5, clearcoatRoughness: .25 }), { peel: .008, wave: .02 }));
 plate.position.z = .04;
@@ -302,7 +324,7 @@ const bezel = mesh(ring([[4.62, -.02], [4.62, .12], [4.55, .36], [4.36, .52], [4
 const wedge = mesh(new T.BufferGeometry(), red); wedge.position.z = .06;
 const hand = new T.Group();
 {
-  const s = new T.Shape(); s.moveTo(-.1, -.75); s.lineTo(-.045, 2.55); s.lineTo(0, 2.8); s.lineTo(.045, 2.55); s.lineTo(.1, -.75);
+  const s = new T.Shape(); s.moveTo(-.1, -.75); s.lineTo(-.06, 2.35); s.lineTo(0, 2.6); s.lineTo(.06, 2.35); s.lineTo(.1, -.75);
   const p = mesh(new T.ExtrudeGeometry(s, { depth: .02, bevelThickness: .035, bevelSize: .03, bevelSegments: 5 }), black); p.position.z = .25;
   hand.add(p);
 }
@@ -338,19 +360,18 @@ stage.add(hours, minutes, dial, lh, lm, info);
 const cam = new T.PerspectiveCamera(); let vw, vh, panel;
 function layout() {
   const w = innerWidth, h = innerHeight, asp = w / h, wide = asp > .95;
-  const [bw, bh] = wide ? [22.5, 11] : [11.5, 17.8];
+  const [bw, bh] = wide ? [22.5, 10.5] : [11.5, 16.6];
   vh = Math.max(bh, bw / asp); vw = vh * asp;
   BEND.value = wide ? 1 : 2.1; // narrow screens see less of the sheet, so crown it more
   const at = (o, x, y) => { o.position.x = x; o.position.y = y; };
   if (wide) {
-    at(dial, -5.6, 0); const x = 5.4;
-    at(hours, x - 2.7, 1.5); at(minutes, x + 2.7, 1.5); at(lh, x - 2.7, -.95); at(lm, x + 2.7, -.95); at(info, x, -2.9);
+    at(hours, -7.3, .55); at(minutes, -1.9, .55); at(lh, -7.3, -2.95); at(lm, -1.9, -2.95); at(dial, 6.3, 1.05); at(info, 6.3, -3.35);
   } else {
-    const e = Math.min(vh - bh, 7) / 5, t = bh / 2 + e * 1.6;
-    at(hours, -2.7, t - 2.4); at(minutes, 2.7, t - 2.4); at(lh, -2.7, t - 4.8); at(lm, 2.7, t - 4.8);
-    at(dial, 0, t - 10.3 - e * .8); at(info, 0, t - 16.2 - e * 1.6);
+    const e = Math.min(vh - bh, 8) / 5, t = bh / 2 + e * 1.75;
+    at(hours, -2.72, t - 3.15); at(minutes, 2.72, t - 3.15); at(lh, -2.72, t - 6.6); at(lm, 2.72, t - 6.6);
+    at(dial, 0, t - 10.75 - e * .9); at(info, 0, t - 15.3 - e * 1.6);
   }
-  // Enamel sheet with openings cut for the drums.
+  // Enamel sheet with openings cut for the number cards.
   if (panel) { stage.remove(panel); panel.geometry.dispose(); }
   const s = pill(T.Shape, vw + 16, vh + 16, .5);
   for (const o of [hours, minutes]) { const p = pill(T.Path, WIN[0] + .1, WIN[1] + .1, .25).getPoints(12).map(q => q.add(new T.Vector2(o.position.x, o.position.y))); s.holes.push(new T.Path(p)); }
@@ -359,9 +380,9 @@ function layout() {
     const P = 4 * (a + b), edge = u => { let d = u * P; if (d < 2 * a) return [x - a + d, y - b]; d -= 2 * a; if (d < 2 * b) return [x + a, y - b + d]; d -= 2 * b; if (d < 2 * a) return [x + a - d, y + b]; d -= 2 * a; return [x - a, y + b - d]; };
     return { path, edge, runs, chips };
   };
-  const { x: dx, y: dy } = dial.position, circle = new Path2D(); circle.arc(dx, dy, 4.62, 0, 7);
+  const { x: dx, y: dy } = dial.position, circle = new Path2D(); circle.arc(dx, dy, 4.62 * K, 0, 7);
   const parts = [around(hours, [], [[.004, .06]]), around(minutes, [], [[.285, .075]]),
-    { path: circle, edge: u => [dx + 4.62 * Math.cos(u * 2 * Math.PI), dy + 4.62 * Math.sin(u * 2 * Math.PI)], runs: [[.835, .8, .3]], chips: [] }];
+    { path: circle, edge: u => [dx + 4.62 * K * Math.cos(u * 2 * Math.PI), dy + 4.62 * K * Math.sin(u * 2 * Math.PI)], runs: [[.835, .8, .3]], chips: [] }];
   const quiet = [[lh, 1.1, .3], [lm, 1.4, .3], [info, 3.9, .95]].map(([o, a, b]) => [o.position.x, o.position.y, a, b]);
   for (const k of ['map', 'roughnessMap', 'bumpMap']) enamel[k]?.dispose();
   const [col, surf, bump] = age(vw + .4, vh + .4, Math.min(110, 2600 / Math.max(vw, vh)), parts, quiet);
@@ -434,25 +455,26 @@ function print2screen() { develop.uniforms.n.value = n; develop.uniforms.e.value
 
 // ---------- moving parts ----------
 const still = matchMedia('(prefers-reduced-motion:reduce)');
-const pos = [0, 0, 0, 0], from = [0, 0, 0, 0], goal = [0, 0, 0, 0]; let turn = 0, tFrom = 0, tGoal = 0, start = 0, moving = false, busy = false, shown = '';
+let last = 0, turn = 0, tFrom = 0, tGoal = 0, start = 0, moving = false, busy = false, shown = '';
 function set(k) {
-  drums.forEach((o, i) => { pos[i] = from[i] + (goal[i] - from[i]) * k; o.rotation.x = pos[i] * Math.PI / 5; });
   turn = tFrom + (tGoal - tFrom) * k; hand.rotation.z = -turn * Math.PI / 180;
   const left = Math.max(.01, Math.min(359.9, 360 - turn)) * Math.PI / 180, s = new T.Shape();
-  s.moveTo(0, 0); s.absarc(0, 0, 2.45, Math.PI / 2, Math.PI / 2 + left); s.lineTo(0, 0);
+  s.moveTo(0, 0); s.absarc(0, 0, 2.0, Math.PI / 2, Math.PI / 2 + left); s.lineTo(0, 0);
   wedge.geometry.dispose(); wedge.geometry = new T.ExtrudeGeometry(s, { depth: .035, bevelThickness: .012, bevelSize: .012, bevelSegments: 2, curveSegments: 90 });
 }
 onTick = () => {
   const s = state, k = `${s.h}:${s.m}|${s.time}`; if (k === shown) return; shown = k;
-  [Math.floor(s.h / 10), s.h % 10, Math.floor(s.m / 10), s.m % 10].forEach((d, i) => { from[i] = pos[i]; let q = ((d - pos[i]) % 10 + 10) % 10; if (q > 5) q -= 10; goal[i] = pos[i] + q; });
+  const d = [s.h > 9 ? Math.floor(s.h / 10) : ' ', s.h % 10, Math.floor(s.m / 10), s.m % 10]; flaps.forEach((f, i) => f.to(String(d[i]), still.matches));
   tFrom = turn; tGoal = s.turn; info.write([s.line, s.time]);
-  start = performance.now(); moving = true; wake();
+  start = last = performance.now(); moving = true; wake();
 };
 const wake = () => { n = 0; if (!busy) { busy = true; requestAnimationFrame(frame); } };
 function frame(now) {
   if (moving) {
     const t = still.matches ? 1 : Math.min(1, Math.max(0, now - start) / 1300), c = 1.1;
-    set(1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2); n = 0; if (t === 1) moving = false;
+    set(1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2); n = 0;
+    const dt = Math.min(.05, Math.max(0, now - last) / 1000); last = now;
+    const flipping = flaps.map(f => f.step(dt)).some(Boolean); if (t === 1 && !flipping) moving = false;
   }
   for (let i = 0; i < 4; i++) expose();
   print2screen(); canvas.classList.add('on');
