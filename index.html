@@ -29,8 +29,9 @@ main{opacity:0;height:100%;display:grid;place-content:center;text-align:center;g
 p{margin:0}p span{display:block}
 #cover{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 .plain main{opacity:1}.plain #cover,#cover:not([src]){display:none}
-canvas{position:fixed;inset:0;width:100%;height:100%;opacity:0;transition:opacity .25s}
-canvas.on{opacity:1}
+canvas{position:fixed;inset:0;width:100%;height:100%;opacity:0}
+canvas.on{opacity:1;transition:opacity .25s}
+@media(prefers-reduced-motion:reduce){canvas.on{transition:none}}
 </style>
 </head>
 <body>
@@ -43,10 +44,14 @@ canvas.on{opacity:1}
 <script>
   // ---- Opening picture. The 3D takes a moment to start, so show a saved photo of the panel
   // with unlit numbers until it's ready. Change LOOK whenever the design changes. ----
-  const LOOK = 'oven-look-4';
-  const coverKey = () => `${LOOK}:${matchMedia('(prefers-color-scheme:dark)').matches ? 'night' : 'day'}:${innerWidth > innerHeight * .95 ? 'wide' : 'tall'}`;
-  const savedCover = () => { try { return JSON.parse(localStorage.getItem(coverKey())); } catch { return null; } };
-  const showCover = () => { const c = savedCover(), i = document.getElementById('cover'); if (c) i.src = c.src; else i.removeAttribute('src'); };
+  const LOOK = 'oven-look-5';
+  const box = document.getElementById('photo'), wide = () => box.clientWidth > box.clientHeight * .95;
+  const isNight = () => { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches; };
+  const coverKind = () => `${LOOK}:${isNight() ? 'night' : 'day'}:${wide() ? 'wide' : 'tall'}:`;
+  const coverKey = () => `${coverKind()}${box.clientWidth}x${box.clientHeight}`;
+  const savedCover = () => { try { return localStorage.getItem(coverKey()); } catch { return null; } };
+  const nearCover = () => { try { return localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith(coverKind()))); } catch { return null; } };
+  const showCover = () => { const c = savedCover() || nearCover(), i = document.getElementById('cover'); if (c) i.src = c; else i.removeAttribute('src'); };
   showCover();
   const root = document.documentElement, drawn = () => document.getElementById('photo').className === 'on';
   const plainIfStuck = ms => setTimeout(() => { if (!drawn()) root.classList.add('plain'); }, ms);
@@ -259,8 +264,10 @@ world.add(stage);
 const WIN = [4.6, 5.1], ZD = -.42, ZB = -.95; // window size, depth of the filaments, depth of the box
 const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
 const SEED = { value: 0 }, NIGHT = { value: 0 };
+const ONLY = { value: 0 }; // 1 while drawing just the light from the numbers, 0 while drawing everything else
+const unlit = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); unlit.needsUpdate = true;
 const EMIT = `
-uniform float sg[14],who;
+uniform float sg[14],who,only;
 float h1(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+1.),f.x),f.y);}
 const vec3 HOT=vec3(1.,.105,.009),GLOW=vec3(1.,.125,.006),COOL=vec3(1.,.018,0.);
@@ -280,7 +287,7 @@ vec2 digit(vec2 p,int d){return p-vec2(d==0?-1.09:1.09,0.);}
 vec3 emit(vec2 p){
   vec3 s=vec3(0.);
   for(int d=0;d<2;d++){float w=who*2.+float(d)+1.;vec2 q=digit(p,d);
-    for(int k=0;k<7;k++){float l=sg[d*7+k];if(l<.004)continue;
+    for(int k=0;k<7;k++){float l=sg[d*7+k];if(l<.004||only<.5)continue;
       vec3 f=wire(q,k,w);float heat=smoothstep(-.04,.30,f.y),T=l*(.16+.84*heat);
       float core=smoothstep(THICK+.006,THICK-.010,f.x),e=max(f.x-THICK,0.);
       s+=mix(COOL,HOT,smoothstep(.25,.85,T))*GAIN*pow(T,2.4)*core*(.93+.07*sin(f.y*170.));
@@ -317,9 +324,9 @@ void main(){vec2 p=lp.xy,n=p*vec2(.150,.135)*(1.+.05*dot(p,p)),a=p-vec2(-1.62,1.
   vec2 q=(night<.5?vec2(-8.3,4.4):vec2(-5.4,5.3))+a*(night<.5?6.2:5.)*(1.+.05*dot(p,p))+vec2(-.9*a.y*a.y,-.9*a.x*a.x);q.y+=q.x*.10+(night<.5?.83:.54);
   vec3 c=kitchen(q)*.20*(1.+2.4*pow(min(length(n)*1.35,1.),2.));
   vec2 e=GW-abs(p);float edge=min(e.x,e.y),cut=smoothstep(.055,0.,edge-.035),r=smoothstep(.34,0.,edge);
-  c+=cut*(vec3(.010,.026,.020)+at(p*.95,3.)*.03);
+  c+=cut*vec3(.010,.026,.020);
   c+=(night<.5?vec3(.8,.86,.92):vec3(1.,.7,.42))*r*r*.10*(.35+.65*smoothstep(-1.,1.,(p.y-p.x)/3.));
-  gl_FragColor=vec4(c,1.);}`;
+  gl_FragColor=vec4(c*(1.-only)+cut*at(p*.95,3.)*.03,1.);}`;
 const VP = 'varying vec3 lp;varying vec3 ln;void main(){lp=(modelMatrix*vec4(position,1.)).xyz-modelMatrix[3].xyz+vec3(0.,0.,modelMatrix[3].z);ln=normal;gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.);}';
 const frameGeo = (() => {
   const s = pill(T.Shape, WIN[0] + .32, WIN[1] + .32, .36); s.holes.push(pill(T.Path, WIN[0] + .12, WIN[1] + .12, .26));
@@ -332,25 +339,28 @@ const CHANGE = 1.5;
 const level = (t, on, was) => on
   ? was > .5 ? 1 - .22 * Math.exp(-(((t - .07) / .07) ** 2)) : t < .05 ? 0 : (1 - Math.exp(-(t - .05) / .03)) * (1 + .75 * Math.exp(-(t - .05) / .2))
   : was * Math.exp(-t / .2);
+// Opening: every filament warms from dull red to full heat, each at very slightly its own pace.
+const WARM = 1.7;
+const warm = (t, k) => { const x = Math.max(0, Math.min(1, (t - .08 - (k * .37 % 1) * .16) / 1.35)); return x * x * (3 - 2 * x); };
 function readout(who) {
   const g = new T.Group(), rt = new T.WebGLRenderTarget(256, 256, { type: T.HalfFloatType, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter, magFilter: T.LinearFilter, depthBuffer: false });
-  const U = { sg: { value: new Float32Array(14) }, who: { value: who }, night: NIGHT, seed: SEED, glow: { value: rt.texture } };
+  const U = { sg: { value: new Float32Array(14) }, who: { value: who }, night: NIGHT, seed: SEED, only: ONLY, glow: { value: rt.texture } };
   const layer = (geo, z, order, frag, o) => { const m = new T.Mesh(geo, new T.ShaderMaterial({ uniforms: U, vertexShader: VP, fragmentShader: EMIT + frag, ...o })); m.position.z = z; m.renderOrder = order; g.add(m); };
   const pane = new T.PlaneGeometry(WIN[0] + .14, WIN[1] + .14), clear = { transparent: true, depthWrite: false }, light = { ...clear, blending: T.AdditiveBlending };
   // the black box, lit only by the numbers
   layer(new T.BoxGeometry(WIN[0] + .16, WIN[1] + .16, -ZB), ZB / 2, 0, LIT + `varying vec3 ln;void main(){vec3 n=-normalize(ln);
-    gl_FragColor=vec4(lit(lp,n)*(n.z>.5?.012:.034)*(.75+.5*n2(lp.xy*38.+lp.z*31.)*n2(lp.xy*9.))+vec3(.0008,.0007,.0006),1.);}`, { side: T.BackSide });
+    gl_FragColor=vec4(lit(lp,n)*(n.z>.5?.012:.034)*(.75+.5*n2(lp.xy*38.+lp.z*31.)*n2(lp.xy*9.))+vec3(.0008,.0007,.0006)*(1.-only),1.);}`, { side: T.BackSide });
   // cold filaments and posts, then the light, then the glass
-  layer(pane, ZD - .02, 2, LIT + 'void main(){vec2 p=through(lp.xy);gl_FragColor=vec4(vec3(.017,.0145,.013)+at(p,3.5)*.10,smoothstep(.006,-.004,bare(p)));}', clear);
+  layer(pane, ZD - .02, 2, LIT + 'void main(){vec2 p=through(lp.xy);gl_FragColor=vec4(vec3(.017,.0145,.013)*(1.-only)+at(p,3.5)*.10,smoothstep(.006,-.004,bare(p)));}', clear);
   layer(new T.PlaneGeometry(5.3, 5.8), ZD, 3, 'varying vec3 lp;void main(){vec2 p=through(lp.xy);gl_FragColor=vec4(emit(p)+emit(p+vec2(.075,-.095))*.013,1.);}', light);
   layer(pane, -.028, 7, LIT + GLASS, light);
   // chrome that mirrors the numbers
   const trim = real(new T.MeshPhysicalMaterial({ color: '#e4e6e6', metalness: 1, roughness: .07, side: T.DoubleSide }), { peel: .012, wave: .03, smudge: .24, pit: .42 });
   const base = trim.onBeforeCompile, mid = { value: new T.Vector3() };
   trim.onBeforeCompile = s => {
-    base(s); s.uniforms.glow = U.glow; s.uniforms.seed = SEED; s.uniforms.mid = mid;
-    s.fragmentShader = s.fragmentShader.replace('void main() {', LIT.replace('varying vec3 lp;', '') + 'uniform vec3 mid;\nvoid main() {')
-      .replace('#include <opaque_fragment>', `{ vec3 P=vW-mid,N=inverseTransformDirection(normal,viewMatrix),V=normalize(vW-cameraPosition);
+    base(s); s.uniforms.glow = U.glow; s.uniforms.seed = SEED; s.uniforms.mid = mid; s.uniforms.only = ONLY;
+    s.fragmentShader = s.fragmentShader.replace('void main() {', LIT.replace('varying vec3 lp;', '') + 'uniform vec3 mid;uniform float only;\nvoid main() {')
+      .replace('#include <opaque_fragment>', `{ outgoingLight*=1.-only;vec3 P=vW-mid,N=inverseTransformDirection(normal,viewMatrix),V=normalize(vW-cameraPosition);
         N=normalize(N+(vec3(rr(1.),rr(2.),rr(3.))-.5)*.16);vec3 R=reflect(V,N);
         if(R.z<-.02){vec2 q=P.xy+R.xy*((${ZD}-P.z)/R.z);if(all(lessThan(abs(q),GB)))outgoingLight+=at(q,2.)*diffuseColor.rgb*.8;}
         outgoingLight+=lit(P,N)*diffuseColor.rgb*.35; }
@@ -362,14 +372,14 @@ function readout(who) {
   const src = new T.Scene(), q = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({ uniforms: U, depthTest: false, vertexShader: 'varying vec2 u;void main(){u=position.xy;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: EMIT + 'varying vec2 u;void main(){gl_FragColor=vec4(emit(u*vec2(2.7,2.9)),1.);}' }));
   q.frustumCulled = false; src.add(q);
   g.dirty = true;
-  g.refresh = () => { mid.value.copy(g.position); if (!g.dirty) return; g.dirty = false; gl.setRenderTarget(rt); gl.autoClear = true; gl.render(src, glowCam); gl.setRenderTarget(null); };
+  g.refresh = () => { mid.value.copy(g.position); U.glow.value = ONLY.value ? rt.texture : unlit; if (!g.dirty || !ONLY.value) return; g.dirty = false; U.glow.value = unlit; gl.setRenderTarget(rt); gl.autoClear = true; gl.render(src, glowCam); gl.setRenderTarget(null); U.glow.value = rt.texture; };
   g.digit = i => {
-    const now = new Float32Array(7), was = new Float32Array(7); let cur = ' ', t = CHANGE;
-    const apply = () => { const lit = SEG[cur] || ''; for (let k = 0; k < 7; k++) { const on = lit.includes('abcdefg'[k]); U.sg.value[i * 7 + k] = now[k] = t >= CHANGE ? +on : level(t, on, was[k]); } g.dirty = true; };
+    const now = new Float32Array(7), was = new Float32Array(7); let cur = ' ', len = CHANGE, t = len;
+    const apply = () => { const lit = SEG[cur] || ''; for (let k = 0; k < 7; k++) { const on = lit.includes('abcdefg'[k]); U.sg.value[i * 7 + k] = now[k] = t >= len ? +on : len === WARM ? (on ? warm(t, k + i * 3 + who * 5) : 0) : level(t, on, was[k]); } g.dirty = true; };
     return {
-      blank() { cur = ' '; t = CHANGE; apply(); },
-      to(c, jump) { if (c === cur) return; cur = c; was.set(now); t = jump ? CHANGE : 0; apply(); },
-      step(dt) { if (t >= CHANGE) return false; t += dt; apply(); return t < CHANGE; }, // true while changing
+      blank() { cur = ' '; t = len; apply(); },
+      to(c, how) { if (c === cur) return; cur = c; was.set(now); len = how === 'warm' ? WARM : CHANGE; t = how === 'jump' ? len : 0; apply(); },
+      step(dt) { if (t >= len) return false; t += dt; apply(); return true; }, // true while changing
     };
   };
   return g;
@@ -434,15 +444,21 @@ lh.size = lm.size = 66; lh.write(['hours']); lm.write(['minutes']);
 stage.add(hours, minutes, dial, lh, lm, info);
 
 // ---------- layout ----------
-const cam = new T.PerspectiveCamera(); let vw, vh, panel;
+const cam = new T.PerspectiveCamera(); let vw, vh, panel, TOP = true; // TOP: the two lines sit above the numbers
 function layout() {
-  const w = innerWidth, h = innerHeight, asp = w / h, wide = asp > .95;
+  const w = canvas.clientWidth, h = canvas.clientHeight, asp = w / h, wide = asp > .95;
   const [bw, bh] = wide ? [22.5, 10.5] : [11.5, 16.6];
   vh = Math.max(bh, bw / asp); vw = vh * asp;
   BEND.value = wide ? 1 : 2.1; // narrow screens see less of the sheet, so crown it more
   const at = (o, x, y) => { o.position.x = x; o.position.y = y; };
   if (wide) {
-    at(hours, -7.3, .55); at(minutes, -1.9, .55); at(lh, -7.3, -2.95); at(lm, -1.9, -2.95); at(dial, 6.3, 1.05); at(info, 6.3, -3.35);
+    at(hours, -7.3, .55); at(minutes, -1.9, .55); at(lh, -7.3, -2.95); at(lm, -1.9, -2.95); TOP ? (at(info, 6.3, 3.75), at(dial, 6.3, -.95)) : (at(dial, 6.3, 1.05), at(info, 6.3, -3.35));
+  } else if (TOP) {
+    // lines, a gap, numbers, dial. Taller screens get more air between them.
+    const e = Math.min(vh - bh, 8) / 8, gap = .75 + e * 1.35, low = .35 + e * 1.0, all = 1.8 + gap + 5.72 + 1.25 + low + 6.3, t = all / 2 + e * .7;
+    const n = t - 1.8 - gap - 2.86;
+    at(info, 0, t - .9); at(hours, -2.72, n); at(minutes, 2.72, n); at(lh, -2.72, n - 3.45); at(lm, 2.72, n - 3.45);
+    at(dial, 0, n - 2.86 - 1.25 - low - 3.15);
   } else {
     const e = Math.min(vh - bh, 8) / 5, t = bh / 2 + e * 1.75;
     at(hours, -2.72, t - 3.15); at(minutes, 2.72, t - 3.15); at(lh, -2.72, t - 6.6); at(lm, 2.72, t - 6.6);
@@ -467,7 +483,10 @@ function layout() {
   panel = mesh(new T.ExtrudeGeometry(s, { depth: .3, bevelEnabled: false }), enamel); panel.position.z = -.3;
   stage.add(panel);
   gl.setPixelRatio(Math.min(devicePixelRatio, 2.5)); gl.setSize(w, h, false);
-  const b = gl.getDrawingBufferSize(new T.Vector2()); shot.setSize(b.x, b.y); sum.setSize(b.x, b.y);
+  const b = gl.getDrawingBufferSize(new T.Vector2()); for (const r of [shot, light, comp, ...plates.map(p => p.rt), here.rt, there.rt, bare.rt, thereRed.rt, bareRed.rt]) r.setSize(b.x, b.y);
+  { const q = 3.55, X = v => (v / vw + .5) * b.x, Y = v => (v / vh + .5) * b.y, x = Math.max(0, Math.floor(X(dial.position.x - q))), y = Math.max(0, Math.floor(Y(dial.position.y - q)));
+    dialBox.set(x, y, Math.min(b.x, Math.ceil(X(dial.position.x + q))) - x, Math.min(b.y, Math.ceil(Y(dial.position.y + q))) - y);
+    gl.setClearColor(0, 0); for (const p of [here, there, bare, thereRed, bareRed]) { p.rt.scissorTest = false; gl.setRenderTarget(p.rt); gl.clear(); p.rt.scissor.copy(dialBox); p.rt.scissorTest = true; } gl.setRenderTarget(null); }
   const half = Math.max(vw, vh) / 2 + 3;
   for (const l of [key, sky]) { Object.assign(l.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 80 }); l.shadow.camera.updateProjectionMatrix(); }
 }
@@ -497,20 +516,30 @@ function relight() {
 
 // ---------- camera with film-style multiple exposure ----------
 const opt = { type: T.HalfFloatType, minFilter: T.NearestFilter, magFilter: T.NearestFilter };
-const shot = new T.WebGLRenderTarget(4, 4, opt), sum = new T.WebGLRenderTarget(4, 4, { ...opt, depthBuffer: false });
+const shot = new T.WebGLRenderTarget(4, 4, opt), sheet = () => new T.WebGLRenderTarget(4, 4, { ...opt, depthBuffer: false }), light = sheet(), comp = sheet();
+// Two still pictures, so a new one can be finished out of sight and then faded in over the old.
+const film = clip => ({ rt: sheet(), n: 0, exp: 1, clip }), plates = [film(), film()];
+// While the needle turns, the dial comes from a picture of it with no needle (bare), plus the needle as a
+// difference: the dial with it (here) minus without it (there), under the same few lights. All that isn't moving cancels out.
+// Both no-needle pictures come twice, all cream and all red, and the needle's angle says which one shows where.
+const SWING = 6, here = film(true), there = film(true), bare = film(true), thereRed = film(true), bareRed = film(true), pivot = new T.Vector3(), dialBox = new T.Vector4();
 const quad = new T.Mesh(new T.PlaneGeometry(2, 2)), flat = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), dark = new T.Scene(); dark.add(quad); quad.frustumCulled = false;
 const VS = 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}';
 const addMat = new T.ShaderMaterial({ uniforms: { t: { value: shot.texture } }, vertexShader: VS, fragmentShader: 'varying vec2 u;uniform sampler2D t;void main(){gl_FragColor=vec4(min(texture2D(t,u).rgb,vec3(40.)),1.);}', blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneFactor, depthTest: false, depthWrite: false });
-const develop = new T.ShaderMaterial({ uniforms: { t: { value: sum.texture }, n: { value: 1 }, e: { value: 1 }, b: { value: null } }, vertexShader: VS, depthTest: false, depthWrite: false, fragmentShader: `
+const mixer = new T.ShaderMaterial({ uniforms: { a: { value: null }, b: { value: null }, l: { value: light.texture }, h: { value: here.rt.texture }, r: { value: there.rt.texture }, s: { value: bare.rt.texture }, rr: { value: thereRed.rt.texture }, sr: { value: bareRed.rt.texture }, o: { value: new T.Vector4() }, tn: { value: 0 }, k: { value: new T.Vector4() }, w: { value: new T.Vector2() } }, vertexShader: VS, depthTest: false, depthWrite: false,
+  fragmentShader: `varying vec2 u;uniform sampler2D a,b,l,h,r,s,rr,sr;uniform vec4 o;uniform float tn;uniform vec4 k;uniform vec2 w;void main(){vec3 A=texture2D(a,u).rgb*k.x,B=texture2D(b,u).rgb*k.y;vec4 d=texture2D(s,u);if(w.x>.5&&d.a>.5){vec2 q=(u-o.xy)*o.zw;vec3 R=texture2D(r,u).rgb;if(mod(atan(q.x,q.y),6.2831853)>tn){d=texture2D(sr,u);R=texture2D(rr,u).rgb;}vec3 M=(d.rgb/d.a*float(${SWING})+texture2D(h,u).rgb-R)*k.w;if(w.x<1.5)A=M*w.y;else B=M*(1.-w.y);}gl_FragColor=vec4(A+B+texture2D(l,u).rgb*k.z,1.);}` });
+const develop = new T.ShaderMaterial({ uniforms: { t: { value: comp.texture }, n: { value: 1 }, e: { value: 1 }, b: { value: null } }, vertexShader: VS, depthTest: false, depthWrite: false, fragmentShader: `
   varying vec2 u;uniform sampler2D t,b;uniform float n,e;
   float r(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
-  void main(){vec3 c=(texture2D(t,u).rgb/n+texture2D(b,u).rgb*.022)*e;vec2 q=u-.5;c*=(1.-dot(q,q)*.5)*(1.+dot(q,vec2(-.38,.34)));
+  void main(){vec3 c=(texture2D(t,u).rgb/n+texture2D(b,u).rgb*.022);vec2 q=u-.5;c*=(1.-dot(q,q)*.5)*(1.+dot(q,vec2(-.38,.34)));
   c*=.72;c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);
   c=mix(12.92*c,1.055*pow(max(c,0.),vec3(1./2.4))-.055,step(.0031308,c));
   c+=(r(gl_FragCoord.xy)+r(gl_FragCoord.yx+7.)-1.)*.014;gl_FragColor=vec4(c,1.);}` });
-let n = 0;
+let lightN = 0;
 const seq = k => [(k * .7548776662) % 1, (k * .5698402910) % 1, (k * .8191725134) % 1, (k * .6710436067) % 1];
-function expose() {
+// One exposure of the still picture (into a plate) or of the numbers' light alone (no plate).
+function expose(plate) {
+  const n = plate ? plate.n : lightN, to = plate ? plate.rt : light;
   const [a, b, c, d] = seq(n + 1), v = new T.Vector3();
   // main light: a point somewhere on the window (or the hood lamp at night)
   v.set(...look.from).normalize(); v.x += (a - .5) * .5; v.y += (b - .5) * .42; v.z += (c - .5) * .15; v.normalize();
@@ -524,10 +553,18 @@ function expose() {
   // Shift lens: view from an angle while keeping the panel square to the frame.
   const m = cam.projectionMatrix.elements; m[8] = -m[0] * EYE[0] / D + (a - .5) * 2.4 / b2.width; m[9] = -m[5] * EYE[1] / D + (b - .5) * 2.4 / b2.height;
   cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
-  SEED.value = n % 97; NIGHT.value = +(look === LOOKS.night); hours.refresh(); minutes.refresh();
+  SEED.value = n % 97; ONLY.value = plate ? 0 : 1; gl.shadowMap.autoUpdate = !!plate; for (const o of stage.children) if (o !== hours && o !== minutes) o.visible = !!plate; shot.scissorTest = !!plate?.clip; if (plate?.clip) shot.scissor.copy(dialBox);
+  const turned = hand.rotation.z, red = wedge.visible; hand.visible = !plate?.clip || plate === here; if (plate === bare || plate === there) wedge.visible = false; NIGHT.value = +(look === LOOKS.night); hours.refresh(); minutes.refresh();
   gl.setRenderTarget(shot); gl.autoClear = true; gl.render(world, cam);
-  gl.setRenderTarget(sum); gl.autoClear = n === 0; if (!n) { gl.setClearColor(0, 0); gl.clear(); } quad.material = addMat; gl.autoClear = false; gl.render(dark, flat);
-  n++;
+  hand.rotation.z = turned; wedge.visible = red; hand.visible = true;
+  gl.setRenderTarget(to); gl.autoClear = n === 0; if (!n) { gl.setClearColor(0, 0); gl.clear(); } quad.material = addMat; gl.autoClear = false; gl.render(dark, flat);
+  if (plate) { plate.n++; plate.exp = look.exp; } else lightN++;
+}
+// Adds the still picture (fading from an old one if k < 1) and the light into one, then its glare.
+function combine(p, old, k, lit) {
+  const m = mixer.uniforms; m.a.value = p.rt.texture; m.b.value = old.rt.texture;
+  m.k.value.set(p.n ? k * p.exp / p.n : 0, k < 1 && old.n ? (1 - k) * old.exp / old.n : 0, lit && lightN ? look.exp / lightN : 0, look.exp / SWING); m.w.value.set(lit ? held : 0, k); wedge.getWorldPosition(pivot).project(cam); m.o.value.set(pivot.x / 2 + .5, pivot.y / 2 + .5, vw, vh); m.tn.value = turn * Math.PI / 180;
+  quad.material = mixer; gl.autoClear = false; gl.setRenderTarget(comp); gl.render(dark, flat); glare();
 }
 // glare: very bright things bleed a little light, in a lens and in the eye
 const soft = { type: T.HalfFloatType, depthBuffer: false }, halo = [...Array(7)].map(() => new T.WebGLRenderTarget(4, 4, soft));
@@ -539,71 +576,112 @@ up.blending = T.CustomBlending; up.blendSrc = T.OneFactor; up.blendDst = T.OneFa
 function glare() {
   const go = (m, from, to, k) => { m.uniforms.t.value = from.texture; m.uniforms.h.value.set(m === first ? 1 / from.width : .5 / from.width, m === first ? 1 / from.height : .5 / from.height); m.uniforms.n.value = k; quad.material = m; gl.setRenderTarget(to); gl.render(dark, flat); };
   gl.autoClear = false;
-  halo.forEach((r, i) => { const w = Math.max(2, shot.width >> i + 1), h = Math.max(2, shot.height >> i + 1); if (r.width !== w || r.height !== h) r.setSize(w, h); go(i ? down : first, i ? halo[i - 1] : sum, r, n); });
+  halo.forEach((r, i) => { const w = Math.max(2, shot.width >> i + 1), h = Math.max(2, shot.height >> i + 1); if (r.width !== w || r.height !== h) r.setSize(w, h); go(i ? down : first, i ? halo[i - 1] : comp, r, 1); });
   for (let i = halo.length - 1; i > 0; i--) go(up, halo[i], halo[i - 1], .8);
   develop.uniforms.b.value = halo[0].texture;
 }
-function print2screen() { glare(); develop.uniforms.n.value = n; develop.uniforms.e.value = look.exp; quad.material = develop; gl.setRenderTarget(null); gl.render(dark, flat); }
+function print2screen() { const k = fade * fade * (3 - 2 * fade); combine(plates[front], plates[1 - front], k, true); develop.uniforms.n.value = 1; quad.material = develop; gl.setRenderTarget(null); gl.render(dark, flat); }
 
 // ---------- moving parts ----------
 const still = matchMedia('(prefers-reduced-motion:reduce)');
-let last = 0, turn = 360, tFrom = 360, tGoal = 0, start = 0, moving = false, busy = false, shown = '';
-function set(k) {
-  turn = tFrom + (tGoal - tFrom) * k; hand.rotation.z = -turn * Math.PI / 180;
+const BARE = 40;
+let START = 0;                               // the dial opens with the needle at the top and the whole day red
+let turn = START, goal = START, from = START, turning = false, loading = false, held = 0, began = 0, last = 0, busy = false, shown = '';
+let front = 0, back = 0, fade = 1;            // plate on show, plate being exposed, how far the new one has faded in
+let exposing = false, ready = false, shownYet = false; // held: the turned needle is drawn over the still picture (2: handing over to a new one). ready: the plate on show is good enough to look at
+function setDial(deg) {
+  turn = deg; hand.rotation.z = -turn * Math.PI / 180;
   const left = Math.max(.01, Math.min(359.9, 360 - turn)) * Math.PI / 180, s = new T.Shape();
   s.moveTo(0, 0); s.absarc(0, 0, 2.0, Math.PI / 2, Math.PI / 2 + left); s.lineTo(0, 0);
-  wedge.geometry.dispose(); wedge.geometry = new T.ExtrudeGeometry(s, { depth: .035, bevelThickness: .012, bevelSize: .012, bevelSegments: 2, curveSegments: 90 });
+  wedge.visible = turn < 359.99; wedge.geometry.dispose(); wedge.geometry = new T.ExtrudeGeometry(s, { depth: .035, bevelThickness: .012, bevelSize: .012, bevelSegments: 2, curveSegments: 90 });
 }
-const deal = jump => { const s = state, d = [s.h > 9 ? Math.floor(s.h / 10) : ' ', s.h % 10, Math.floor(s.m / 10), s.m % 10]; digits.forEach((f, i) => f.to(String(d[i]), jump)); };
-// Once the picture is finished, quietly photograph the blank panel for the next opening.
-// This is drawn off screen, a little per frame, and gives way to anything else.
+const deal = how => { const s = state, d = [s.h > 9 ? Math.floor(s.h / 10) : ' ', s.h % 10, Math.floor(s.m / 10), s.m % 10]; digits.forEach((f, i) => f.to(String(d[i]), still.matches ? 'jump' : how)); };
+// Once everything is finished, quietly photograph the panel with the power off for the next opening:
+// no numbers, no time, dial at its start. It's exposed out of sight and gives way to anything else.
 let saving = false, tried = '';
-const coverName = () => `${coverKey()}:${innerWidth}x${innerHeight}`;
 function saveCover() {
-  const c = savedCover(); if (tried === coverName() || (c && c.w === innerWidth && c.h === innerHeight)) return false;
-  saving = true; n = 0;
-  digits.forEach(f => f.blank()); info.write([state.line, '']); tFrom = tGoal = 360; set(1);
+  if (tried === coverKey() || savedCover()) return false;
+  saving = true; info.write([state.line, '']); setDial(START); back = 1 - front; plates[back].n = 0;
   return true;
 }
-function endSave() { if (!saving) return; saving = false; deal(true); info.write([state.line, state.time]); tFrom = tGoal = state.turn; set(1); }
+function endSave() { if (!saving) return; saving = false; info.write([state.line, state.time]); setDial(goal); }
 function storeCover() {
-  tried = coverName(); // one try per size and theme, even if the phone won't store it
+  tried = coverKey(); // one try per size and theme, even if the phone won't store it
   const { width: w, height: h } = shot, out = new T.WebGLRenderTarget(w, h, { depthBuffer: false }), px = new Uint8Array(w * h * 4);
-  glare(); develop.uniforms.n.value = n; develop.uniforms.e.value = look.exp; quad.material = develop; gl.setRenderTarget(out); gl.render(dark, flat);
+  combine(plates[back], plates[back], 1, false); develop.uniforms.n.value = 1; quad.material = develop; gl.setRenderTarget(out); gl.render(dark, flat);
   gl.readRenderTargetPixels(out, 0, 0, w, h, px); gl.setRenderTarget(null); out.dispose();
-  const full = cv(w, h, g => { const d = g.createImageData(w, h); for (let y = 0; y < h; y++) d.data.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4); g.putImageData(d, 0, 0); });
-  const q = Math.min(1, 1800 / Math.max(w, h)), src = cv(Math.round(w * q), Math.round(h * q), (g, a, b) => g.drawImage(full, 0, 0, a, b)).toDataURL('image/jpeg', .82);
+  const src = cv(w, h, g => { const d = g.createImageData(w, h); for (let y = 0; y < h; y++) d.data.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4); g.putImageData(d, 0, 0); }).toDataURL('image/jpeg', .86);
   try {
-    for (const k of Object.keys(localStorage)) if (k.startsWith('oven-look-') && !k.startsWith(LOOK + ':')) localStorage.removeItem(k);
-    localStorage.setItem(coverKey(), JSON.stringify({ w: innerWidth, h: innerHeight, src })); showCover();
+    const old = Object.keys(localStorage).filter(k => k.startsWith('oven-look-'));
+    for (const k of old) if (!k.startsWith(LOOK + ':') || old.length > 5) localStorage.removeItem(k);
+    localStorage.setItem(coverKey(), src);
   } catch {}
+  document.getElementById('cover').src = src;
+}
+// Re-expose the still picture. If one is already on show it stays there until the new one is done.
+function redo() { endSave(); turning = loading = false; if (held === 2) held = 0; setDial(shownYet ? goal : START); fade = 1; back = ready ? 1 - front : front; plates[back].n = 0; exposing = true; wake(); }
+// Turn the needle from where the picture on show has it to where it should be. The red follows it.
+function swing() {
+  if (still.matches || !ready || Math.abs(goal - turn) < 1) { if (!shownYet) reveal(); return redo(); }
+  endSave(); exposing = false; fade = 1; bare.n = there.n = bareRed.n = thereRed.n = 0; loading = true; wake();
 }
 onTick = () => {
   const s = state, k = `${s.h}:${s.m}|${s.time}`; if (k === shown) return; shown = k;
-  endSave(); deal(still.matches);
-  tFrom = turn; tGoal = s.turn; info.write([s.line, s.time]);
-  start = last = performance.now(); moving = true; wake();
+  endSave(); goal = s.turn; info.write([s.line, s.time]);
+  if (turning || (loading && shownYet)) return deal();  // already turning: it will end up at the new goal
+  if (shownYet) { deal(); swing(); } else { ready = false; redo(); } // before that, everything waits for the panel to appear
 };
-const wake = () => { endSave(); n = 0; if (!busy) { busy = true; requestAnimationFrame(frame); } };
-function frame(now) {
-  if (moving) {
-    const t = still.matches ? 1 : Math.min(1, Math.max(0, now - start) / 1300), c = 1.1;
-    set(1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2); n = 0;
-    const dt = Math.min(.05, Math.max(0, now - last) / 1000); last = now;
-    const changing = digits.map(f => f.step(dt)).some(Boolean); if (t === 1 && !changing) moving = false;
+const wake = () => { if (!busy) { busy = true; last = performance.now(); requestAnimationFrame(frame); } };
+// The panel takes over from the opening picture. They match exactly, so it's instant, and only the
+// strip where the time goes fades. Without a matching picture the whole panel fades in.
+const cover = document.getElementById('cover');
+function reveal() {
+  shownYet = true; const exact = savedCover() && cover.complete && cover.naturalWidth && !still.matches, y = v => (.5 - v / vh) * 100;
+  canvas.style.transition = exact ? 'none' : ''; canvas.classList.add('on'); root.classList.remove('plain');
+  if (exact) {
+    cover.style.cssText = `z-index:1;clip-path:inset(${y(info.position.y)}% 0 ${100 - y(info.position.y - .95)}% 0)`; void cover.offsetWidth;
+    cover.style.transition = 'opacity .7s'; cover.style.opacity = 0;
   }
-  for (let i = 0; i < 4; i++) expose();
-  if (saving) { if (n >= SHOTS) { storeCover(); endSave(); } }
-  else { print2screen(); canvas.classList.add('on'); root.classList.remove('plain'); }
-  if (moving || saving || n < SHOTS || saveCover()) requestAnimationFrame(frame); else busy = false;
+  deal('warm');
 }
-layout(); relight(); set(1); onTick();
-addEventListener('resize', () => { endSave(); showCover(); layout(); wake(); });
-const theme = () => { endSave(); showCover(); relight(); wake(); };
+function frame(now) {
+  const dt = Math.min(.05, Math.max(0, now - last) / 1000); last = now;
+  const changing = shownYet && digits.map(f => f.step(dt)).some(Boolean);
+  if (changing) lightN = 0;
+  if (loading) {
+    const at = turn; let i = shownYet ? 4 : 10;
+    while (i && bare.n < BARE) { expose(bare); i--; }
+    if (i) { setDial(0); while (i && bareRed.n < BARE) { expose(bareRed); i--; } if (i) while (thereRed.n < SWING) expose(thereRed); setDial(at); }
+    if (i) { while (there.n < SWING) expose(there); loading = false; turning = true; held = 1; from = turn; began = now; if (!shownYet) reveal(); }
+  }
+  if (turning) {
+    const t = Math.min(1, (now - began) / 1300), c = 1.1; // quick off the mark, a touch too far, then it settles
+    setDial(from + (goal - from) * (1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2)); here.n = 0; while (here.n < SWING) expose(here);
+    if (t === 1) redo();
+  }
+  if (exposing || saving) {
+    const p = plates[back]; for (let i = shownYet ? changing ? 2 : 4 : 6; i-- && p.n < SHOTS;) expose(p);
+    if (!ready && p.n >= (shownYet ? 4 : SHOTS / 2)) { ready = true; front = back; if (!shownYet) { exposing = false; swing(); } }
+    if (p.n >= SHOTS) { if (saving) { storeCover(); endSave(); } else if (back !== front) { front = back; fade = 0; if (held) held = 2; } exposing = false; }
+  }
+  if (ready) {
+    for (let i = 0; i < 4 && lightN < SHOTS; i++) expose();
+    fade = Math.min(1, fade + dt / .6); if (held === 2 && fade === 1) held = 0;
+    if (!saving || changing) print2screen();
+  }
+  if (changing || loading || turning || exposing || saving || !ready || fade < 1 || lightN < SHOTS || saveCover()) requestAnimationFrame(frame); else { busy = false; window.settled = true; }
+}
+layout(); relight(); onTick();
+let sized = `${canvas.clientWidth}x${canvas.clientHeight}`;
+addEventListener('resize', () => { // phones also send this when nothing changed
+  const z = `${canvas.clientWidth}x${canvas.clientHeight}`; if (z === sized) return; sized = z;
+  endSave(); if (!shownYet) showCover(); layout(); ready = false; lightN = 0; redo();
+});
+const theme = () => { endSave(); showCover(); relight(); redo(); };
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change', theme);
 const mo = new MutationObserver(theme); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); canvas.classList.remove('on'); plainIfStuck(6000); });
-canvas.addEventListener('webglcontextrestored', () => { hours.dirty = minutes.dirty = true; layout(); relight(); wake(); });
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); canvas.classList.remove('on'); cover.removeAttribute('style'); plainIfStuck(6000); });
+canvas.addEventListener('webglcontextrestored', () => { hours.dirty = minutes.dirty = true; layout(); relight(); ready = shownYet = false; lightN = 0; redo(); });
 </script>
 </body>
 </html>
