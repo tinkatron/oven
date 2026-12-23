@@ -1,9 +1,9 @@
 // Saves everything the app needs on the phone, so it opens without internet.
 // Change CACHE when any file other than index.html changes.
-const CACHE = 'oven-3';
+const CACHE = 'oven-4';
 const LIB = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 const FONT = 'https://fonts.googleapis.com/css2?family=Jost:wght@500;600&display=swap';
-const SHELL = ['./', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
+const SHELL = ['./', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png', 'opening/day.jpg', 'opening/night.jpg'];
 
 self.addEventListener('install', e => e.waitUntil((async () => {
   const c = await caches.open(CACHE);
@@ -26,14 +26,15 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
 
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
-  if (e.request.mode === 'navigate') return e.respondWith(page(e.request));
+  if (e.request.mode === 'navigate') return page(e);
   e.respondWith(caches.match(e.request, { ignoreVary: true }).then(hit => hit || fetch(e.request)));
 });
 
-// The newest page if the internet answers within 3 seconds, otherwise the saved one.
-async function page(req) {
-  const c = await caches.open(CACHE), saved = await c.match('./');
-  const fresh = fetch(req.url, { cache: 'no-cache' }).then(async r => { if (r.ok) await c.put('./', r.clone()); return r.ok || !saved ? r : saved; });
-  if (!saved) return fresh;
-  return Promise.race([fresh, new Promise(r => setTimeout(r, 3000, saved))]).catch(() => saved);
+// The saved page at once, so opening never waits for the internet. The newest one is fetched
+// behind it and shows the next time the app is opened.
+function page(e) {
+  const saved = caches.match('./', { cacheName: CACHE });
+  const fresh = fetch(e.request.url, { cache: 'no-cache' }).then(async r => { if (r.ok) await (await caches.open(CACHE)).put('./', r.clone()); return r; });
+  e.waitUntil(fresh.catch(() => {}));
+  e.respondWith(saved.then(hit => hit || fresh));
 }
