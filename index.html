@@ -15,7 +15,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
-<link rel="stylesheet" crossorigin href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600&family=Jost:wght@500;600&display=swap">
+<link rel="stylesheet" crossorigin href="https://fonts.googleapis.com/css2?family=Jost:wght@500;600&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#dcd8cc,#3b342a);--ink:light-dark(#1c1916,#f3ead8)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -42,8 +42,8 @@ canvas.on{opacity:1}
 <canvas id="photo" aria-hidden="true"></canvas>
 <script>
   // ---- Opening picture. The 3D takes a moment to start, so show a saved photo of the panel
-  // with blank cards until it's ready. Change LOOK whenever the design changes. ----
-  const LOOK = 'oven-look-3';
+  // with unlit numbers until it's ready. Change LOOK whenever the design changes. ----
+  const LOOK = 'oven-look-4';
   const coverKey = () => `${LOOK}:${matchMedia('(prefers-color-scheme:dark)').matches ? 'night' : 'day'}:${innerWidth > innerHeight * .95 ? 'wide' : 'tall'}`;
   const savedCover = () => { try { return JSON.parse(localStorage.getItem(coverKey())); } catch { return null; } };
   const showCover = () => { const c = savedCover(), i = document.getElementById('cover'); if (c) i.src = c.src; else i.removeAttribute('src'); };
@@ -111,7 +111,7 @@ const gl = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'hig
 gl.shadowMap.enabled = true;
 gl.shadowMap.type = T.PCFShadowMap;
 await Promise.race([
-  Promise.all([document.fonts.load('600 100px Jost', '0123456789'), document.fonts.load('600 100px "Barlow Condensed"', '0123456789')]),
+  document.fonts.load('600 100px Jost', '0123456789'),
   new Promise(r => setTimeout(r, 3000)),
 ]).catch(() => {});
 const SANS = 'Jost,Futura,"Century Gothic",sans-serif';
@@ -158,7 +158,6 @@ const gloss = { clearcoat: 1, clearcoatRoughness: .05, roughness: .5 };
 const coat = { crown: true, bend: .011, peel: .010, wave: .035 };
 const enamel = real(new T.MeshPhysicalMaterial({ color: '#ffffff', ...gloss }), coat);
 const chrome = real(new T.MeshPhysicalMaterial({ color: '#e4e6e6', metalness: 1, roughness: .07, side: T.DoubleSide }), { peel: .012, wave: .03, smudge: .24, pit: .42 });
-const steel = real(new T.MeshPhysicalMaterial({ color: '#8d8f8f', metalness: 1, roughness: .35 }));
 const glass = b => real(new T.MeshPhysicalMaterial({ color: 0, roughness: .03, blending: T.AdditiveBlending, transparent: true, depthWrite: false }), { bend: b, wave: .025, smudge: .22 });
 const red = real(new T.MeshPhysicalMaterial({ color: '#b3170d', roughness: .55, clearcoat: .25, clearcoatRoughness: .3 }), { peel: .02 });
 const black = real(new T.MeshPhysicalMaterial({ color: '#0c0b0a', roughness: .4, clearcoat: 1, clearcoatRoughness: .08 }));
@@ -254,69 +253,129 @@ function age(w, h, px, parts, quiet) {
 const world = new T.Scene(), stage = new T.Group();
 world.add(stage);
 
-// ---------- split-flap cards ----------
-// Each digit is a stack of hinged half-cards. To change, the top half falls over the hinge
-// and its back becomes the new bottom half. Cards count down, so each minute is one flip.
-const WIN = [4.6, 5.1], CW = 2.13, CH = 4.72, GAP = .05, HH = (CH - GAP) / 2;
-const halfGeo = up => {
-  const s = new T.Shape(), x = CW / 2, q = .2, S = up ? 1 : -1, y0 = S * GAP / 2, y1 = S * CH / 2, nick = .09, nh = .3; // notched beside the hinge pin
-  const pts = [[-x + nick, y0], [-x + nick, y0 + S * nh], [-x, y0 + S * nh]];
-  for (let i = 0; i <= 10; i++) { const a = i / 10 * Math.PI / 2; pts.push([-x + q - q * Math.cos(a), y1 - S * (q - q * Math.sin(a))]); }
-  for (let i = 0; i <= 10; i++) { const a = i / 10 * Math.PI / 2; pts.push([x - q + q * Math.sin(a), y1 - S * (q - q * Math.cos(a))]); }
-  pts.push([x, y0 + S * nh], [x - nick, y0 + S * nh], [x - nick, y0]);
-  pts.forEach(([a, b], i) => i ? s.lineTo(a, b) : s.moveTo(a, b));
-  const g = new T.ExtrudeGeometry(s, { depth: .03, bevelThickness: .012, bevelSize: .012, bevelSegments: 2 }), P = g.attributes.position, U = g.attributes.uv;
-  for (let i = 0; i < P.count; i++) U.setXY(i, P.getX(i) / CW + .5, P.getY(i) / CH + .5);
-  return g;
-};
-const topGeo = halfGeo(true), botGeo = halfGeo(false);
-const card = o => real(new T.MeshPhysicalMaterial({ roughness: .6, clearcoat: .3, clearcoatRoughness: .42, ...o }), { peel: .012, wave: .02 });
-const edge = card({ color: '#c9c3b6' }), faces = {};
-const digitFace = ch => faces[ch] ||= card({ map: tex(cv(512, 1134, (g, w, h) => {
-  g.fillStyle = '#f7f4ec'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#0d0c0b'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.translate(0, h / 2); g.scale(1, 1.1); g.translate(0, -h / 2); g.font = `600 1060px "Barlow Condensed","Arial Narrow",${SANS}`;
-  const b = g.measureText('0'); g.fillText(ch, w / 2, h / 2 + (b.actualBoundingBoxAscent - b.actualBoundingBoxDescent) / 2);
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  // handling marks and dust
-  reseed(ch.charCodeAt(0) * 7); for (let i = 0; i < 700; i++) { g.fillStyle = rnd() < .5 ? `rgba(255,250,240,${rnd() * .12})` : `rgba(90,65,35,${rnd() * .16})`; g.beginPath(); g.arc(rnd() * w, rnd() * h, rnd() * 2, 0, 7); g.fill(); }
-  for (const y of [0, h]) { const d = g.createLinearGradient(0, y, 0, y ? h - 26 : 26); d.addColorStop(0, 'rgba(120,90,50,.22)'); d.addColorStop(1, 'rgba(120,90,50,0)'); g.fillStyle = d; g.fillRect(0, 0, w, h); }
-})) });
-function flap(seq, spins) {
-  const g = new T.Group(), half = (geo, ch, z) => { const o = mesh(geo, [digitFace(ch), edge]); o.position.z = z; g.add(o); return o; };
-  // the rest of the pack, peeking out behind
-  for (let i = 1; i <= 4; i++) { const a = mesh(topGeo, edge), b = mesh(botGeo, edge); a.position.set(0, .026 * i, -.05 * i); b.position.set(0, -.03 * i, -.05 * i); g.add(a, b); }
-  const top = half(topGeo, ' ', 0), bot = half(botGeo, ' ', 0), fall = half(topGeo, ' ', .012), land = half(botGeo, ' ', .012);
-  for (const x of [-1, 1]) { const p = mesh(new T.CylinderGeometry(.062, .062, .17, 20).rotateZ(Math.PI / 2), steel); p.position.set(x * (CW / 2 - .01), 0, .02); g.add(p); }
-  g.position.z = -.13;
-  const put = (o, ch) => { o.material = [digitFace(ch), edge]; };
-  const L = seq.length, ch = i => i < 0 ? ' ' : seq[i], next = () => at < 0 ? (goal - spins + L) % L : (at + 1) % L; // -1 is a blank card
-  let at = -1, goal = 0, t = 0, on = false, fast = true;
-  const rest = () => { on = false; fall.visible = land.visible = false; put(top, ch(at)); put(bot, ch(at)); };
-  const begin = () => { on = true; t = 0; fast = at < 0 || (goal - at + L) % L > 1; const nx = ch(next()); put(fall, ch(at)); put(bot, ch(at)); put(top, nx); put(land, nx); };
-  g.blank = () => { at = -1; rest(); };
-  g.to = (c, jump) => { goal = seq.indexOf(c); if (jump || (at < 0 && !on && c === ' ')) { at = goal; rest(); } else if (!on && at !== goal) begin(); };
-  g.step = dt => { // returns true while moving
-    if (!on) return false;
-    t += dt / (fast ? .105 : .42);
-    if (t >= 1) { at = next(); if (at === goal) { rest(); return false; } begin(); }
-    const a = Math.min(1, t) ** 1.8 * Math.PI; // speeds up as it falls
-    fall.visible = a < Math.PI / 2; land.visible = !fall.visible; fall.rotation.x = a; land.rotation.x = a - Math.PI;
-    return true;
-  };
-  for (const c of ' ' + seq) digitFace(c);
-  rest(); return g;
-}
+// ---------- glowing numbers ----------
+// Modelled on the Numitron, a 1970s display: each digit is seven thin lamp filaments strung
+// between posts in a black box, behind domed glass. The filaments heat and cool one by one.
+const WIN = [4.6, 5.1], ZD = -.42, ZB = -.95; // window size, depth of the filaments, depth of the box
+const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
+const SEED = { value: 0 }, NIGHT = { value: 0 };
+const EMIT = `
+uniform float sg[14],who;
+float h1(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+1.),f.x),f.y);}
+const vec3 HOT=vec3(1.,.105,.009),GLOW=vec3(1.,.125,.006),COOL=vec3(1.,.018,0.);
+const float THICK=.015,GAIN=21.,HALO=1.9;
+const vec4 WIRES[7]=vec4[7](vec4(-.62,1.71,.62,1.71),vec4(.71,1.62,.71,.09),vec4(.71,-.09,.71,-1.62),vec4(.62,-1.71,-.62,-1.71),vec4(-.71,-1.62,-.71,-.09),vec4(-.71,.09,-.71,1.62),vec4(-.62,0.,.62,0.));
+const float SAG[7]=float[7](.012,-.016,.010,-.018,.012,-.014,.018);
+// the dome bends what is behind it very slightly
+vec2 through(vec2 p){return p*(1.012-.0055*dot(p,p));}
+// one filament: x = distance from it, y = distance to its nearer end, z = distance from its hot middle part
+vec3 wire(vec2 p,int k,float w){
+  vec4 e=WIRES[k];e.x+=e.y*.05;e.z+=e.w*.05;vec2 u=e.zw-e.xy;float L=length(u);u/=L;vec2 q=p-e.xy;
+  float t=dot(q,u),c=clamp(t,0.,L),o=(SAG[k]+(h1(vec2(w,float(k)))-.5)*.016)*4.*c/L*(1.-c/L);vec2 v=vec2(-u.y,u.x);
+  float m=clamp(t,L*.16,L*.84);
+  return vec3(length(q-u*c-v*o),min(c,L-c),length(q-u*m-v*o));}
+vec2 digit(vec2 p,int d){return p-vec2(d==0?-1.09:1.09,0.);}
+// light given off at p: gold where it is hottest, falling to dull red at the ends and as it cools
+vec3 emit(vec2 p){
+  vec3 s=vec3(0.);
+  for(int d=0;d<2;d++){float w=who*2.+float(d)+1.;vec2 q=digit(p,d);
+    for(int k=0;k<7;k++){float l=sg[d*7+k];if(l<.004)continue;
+      vec3 f=wire(q,k,w);float heat=smoothstep(-.04,.30,f.y),T=l*(.16+.84*heat);
+      float core=smoothstep(THICK+.006,THICK-.010,f.x),e=max(f.x-THICK,0.);
+      s+=mix(COOL,HOT,smoothstep(.25,.85,T))*GAIN*pow(T,2.4)*core*(.93+.07*sin(f.y*170.));
+      s+=mix(COOL,GLOW,smoothstep(.2,.9,l))*l*l*HALO*(1.5*heat*exp(-e/.020)*(1.-core)+.36*exp(-f.z/.095)+.030*exp(-f.z/.42));
+    }}
+  return s;}
+// distance to the cold filaments and their posts
+float bare(vec2 p){float b=9.;for(int d=0;d<2;d++)for(int k=0;k<7;k++){vec3 f=wire(digit(p,d),k,who*2.+float(d)+1.);b=min(b,min(f.x-.005,length(f.xy)-.022));}return b;}
+`;
+const LIT = `
+uniform sampler2D glow;uniform float seed;varying vec3 lp;
+float rr(float k){return fract(sin(dot(gl_FragCoord.xy+seed*vec2(5.31,3.77),vec2(12.9898,78.233))+k*37.71)*43758.5453);}
+const vec2 GB=vec2(2.7,2.9);
+vec3 at(vec2 p,float l){return textureLod(glow,p/GB*.5+.5,l).rgb;}
+// light reaching a surface from random points on the numbers, averaged over the exposures
+vec3 lit(vec3 p,vec3 n){vec3 s=vec3(0.);for(int i=0;i<6;i++){float k=float(i);vec2 q=(vec2(rr(k),rr(k+9.))*2.-1.)*vec2(2.3,2.5);vec3 w=vec3(q,${ZD})-p;float r=max(dot(w,w),.03);s+=at(q,2.)*max(dot(w,n),0.)/(r*sqrt(r));}return s*(23./6.)/12.566/3.1416;}
+`;
+const GLASS = `
+uniform float night;
+const vec2 GW=vec2(${WIN[0] / 2 + .06},${WIN[1] / 2 + .06});
+float slab(vec2 q,vec2 c,vec2 h,float s){vec2 d=abs(q-c)-h;return smoothstep(s,-s,max(d.x,d.y));}
+// the kitchen behind the viewer: a window by day, a lamp at night, both kept faint
+vec3 kitchen(vec2 q){
+  q+=(vec2(rr(4.),rr(5.))-.5)*(night<.5?1.7:.8);vec2 k=vec2(q.x,q.y-q.x*.10);
+  if(night<.5){
+    vec2 m=vec2(-8.3,4.4),h=vec2(2.7,3.7);
+    float w=slab(k,m,h,.05)*(1.-slab(k,m,vec2(.13,9.),.03))*(1.-slab(k,m+vec2(0.,.5),vec2(9.,.11),.03));
+    float sky=.10+.55*smoothstep(-4.2,3.8,k.y-m.y+(m.x-k.x)*.5)-.10*n2(k*.55+4.);
+    return vec3(.86,.95,1.06)*w*sky*.068+vec3(.9,.92,.95)*.012*exp(-length(max(abs(k-m)-h,0.))/1.6)*(1.-w)+vec3(.014,.0135,.013)*smoothstep(-9.,8.,k.y);
+  }
+  vec2 m=vec2(-5.4,5.3);
+  return vec3(1.,.70,.40)*(.42*slab(k,m,vec2(3.2,.13),.10)*smoothstep(3.4,1.6,abs(k.x-m.x))+.075*exp(-length(max(abs(k-m)-vec2(1.8,.1),0.))/1.1))+vec3(.009,.007,.005)*smoothstep(-9.,8.,k.y);}
+void main(){vec2 p=lp.xy,n=p*vec2(.150,.135)*(1.+.05*dot(p,p)),a=p-vec2(-1.62,1.72);
+  vec2 q=(night<.5?vec2(-8.3,4.4):vec2(-5.4,5.3))+a*(night<.5?6.2:5.)*(1.+.05*dot(p,p))+vec2(-.9*a.y*a.y,-.9*a.x*a.x);q.y+=q.x*.10+(night<.5?.83:.54);
+  vec3 c=kitchen(q)*.20*(1.+2.4*pow(min(length(n)*1.35,1.),2.));
+  vec2 e=GW-abs(p);float edge=min(e.x,e.y),cut=smoothstep(.055,0.,edge-.035),r=smoothstep(.34,0.,edge);
+  c+=cut*(vec3(.010,.026,.020)+at(p*.95,3.)*.03);
+  c+=(night<.5?vec3(.8,.86,.92):vec3(1.,.7,.42))*r*r*.10*(.35+.65*smoothstep(-1.,1.,(p.y-p.x)/3.));
+  gl_FragColor=vec4(c,1.);}`;
+const VP = 'varying vec3 lp;varying vec3 ln;void main(){lp=(modelMatrix*vec4(position,1.)).xyz-modelMatrix[3].xyz+vec3(0.,0.,modelMatrix[3].z);ln=normal;gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.);}';
 const frameGeo = (() => {
   const s = pill(T.Shape, WIN[0] + .32, WIN[1] + .32, .36); s.holes.push(pill(T.Path, WIN[0] + .12, WIN[1] + .12, .26));
   return new T.ExtrudeGeometry(s, { depth: .1, bevelThickness: .17, bevelSize: .15, bevelSegments: 10, curveSegments: 20 });
 })();
-function readout(a, b) {
-  const g = new T.Group(); a.position.x = -CW / 2 - .055; b.position.x = CW / 2 + .055;
-  const back = mesh(new T.PlaneGeometry(6, 6.4), card({ color: '#0d0c0b' })); back.position.z = -.62;
-  g.add(back, a, b, mesh(frameGeo, chrome)); return g; // open front: the cards need room to swing
+const glowCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+// Brightness of one filament, t seconds into a change. 1 is normal. Current rushes into the cold
+// ones and they flare before settling, the lit ones sag for a moment, the old ones cool to red.
+const CHANGE = 1.5;
+const level = (t, on, was) => on
+  ? was > .5 ? 1 - .22 * Math.exp(-(((t - .07) / .07) ** 2)) : t < .05 ? 0 : (1 - Math.exp(-(t - .05) / .03)) * (1 + .75 * Math.exp(-(t - .05) / .2))
+  : was * Math.exp(-t / .2);
+function readout(who) {
+  const g = new T.Group(), rt = new T.WebGLRenderTarget(256, 256, { type: T.HalfFloatType, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter, magFilter: T.LinearFilter, depthBuffer: false });
+  const U = { sg: { value: new Float32Array(14) }, who: { value: who }, night: NIGHT, seed: SEED, glow: { value: rt.texture } };
+  const layer = (geo, z, order, frag, o) => { const m = new T.Mesh(geo, new T.ShaderMaterial({ uniforms: U, vertexShader: VP, fragmentShader: EMIT + frag, ...o })); m.position.z = z; m.renderOrder = order; g.add(m); };
+  const pane = new T.PlaneGeometry(WIN[0] + .14, WIN[1] + .14), clear = { transparent: true, depthWrite: false }, light = { ...clear, blending: T.AdditiveBlending };
+  // the black box, lit only by the numbers
+  layer(new T.BoxGeometry(WIN[0] + .16, WIN[1] + .16, -ZB), ZB / 2, 0, LIT + `varying vec3 ln;void main(){vec3 n=-normalize(ln);
+    gl_FragColor=vec4(lit(lp,n)*(n.z>.5?.012:.034)*(.75+.5*n2(lp.xy*38.+lp.z*31.)*n2(lp.xy*9.))+vec3(.0008,.0007,.0006),1.);}`, { side: T.BackSide });
+  // cold filaments and posts, then the light, then the glass
+  layer(pane, ZD - .02, 2, LIT + 'void main(){vec2 p=through(lp.xy);gl_FragColor=vec4(vec3(.017,.0145,.013)+at(p,3.5)*.10,smoothstep(.006,-.004,bare(p)));}', clear);
+  layer(new T.PlaneGeometry(5.3, 5.8), ZD, 3, 'varying vec3 lp;void main(){vec2 p=through(lp.xy);gl_FragColor=vec4(emit(p)+emit(p+vec2(.075,-.095))*.013,1.);}', light);
+  layer(pane, -.028, 7, LIT + GLASS, light);
+  // chrome that mirrors the numbers
+  const trim = real(new T.MeshPhysicalMaterial({ color: '#e4e6e6', metalness: 1, roughness: .07, side: T.DoubleSide }), { peel: .012, wave: .03, smudge: .24, pit: .42 });
+  const base = trim.onBeforeCompile, mid = { value: new T.Vector3() };
+  trim.onBeforeCompile = s => {
+    base(s); s.uniforms.glow = U.glow; s.uniforms.seed = SEED; s.uniforms.mid = mid;
+    s.fragmentShader = s.fragmentShader.replace('void main() {', LIT.replace('varying vec3 lp;', '') + 'uniform vec3 mid;\nvoid main() {')
+      .replace('#include <opaque_fragment>', `{ vec3 P=vW-mid,N=inverseTransformDirection(normal,viewMatrix),V=normalize(vW-cameraPosition);
+        N=normalize(N+(vec3(rr(1.),rr(2.),rr(3.))-.5)*.16);vec3 R=reflect(V,N);
+        if(R.z<-.02){vec2 q=P.xy+R.xy*((${ZD}-P.z)/R.z);if(all(lessThan(abs(q),GB)))outgoingLight+=at(q,2.)*diffuseColor.rgb*.8;}
+        outgoingLight+=lit(P,N)*diffuseColor.rgb*.35; }
+        #include <opaque_fragment>`);
+  };
+  trim.customProgramCacheKey = () => 'trim';
+  g.add(mesh(frameGeo, trim));
+  // small picture of the numbers alone, which lights the box and the chrome
+  const src = new T.Scene(), q = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({ uniforms: U, depthTest: false, vertexShader: 'varying vec2 u;void main(){u=position.xy;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: EMIT + 'varying vec2 u;void main(){gl_FragColor=vec4(emit(u*vec2(2.7,2.9)),1.);}' }));
+  q.frustumCulled = false; src.add(q);
+  g.dirty = true;
+  g.refresh = () => { mid.value.copy(g.position); if (!g.dirty) return; g.dirty = false; gl.setRenderTarget(rt); gl.autoClear = true; gl.render(src, glowCam); gl.setRenderTarget(null); };
+  g.digit = i => {
+    const now = new Float32Array(7), was = new Float32Array(7); let cur = ' ', t = CHANGE;
+    const apply = () => { const lit = SEG[cur] || ''; for (let k = 0; k < 7; k++) { const on = lit.includes('abcdefg'[k]); U.sg.value[i * 7 + k] = now[k] = t >= CHANGE ? +on : level(t, on, was[k]); } g.dirty = true; };
+    return {
+      blank() { cur = ' '; t = CHANGE; apply(); },
+      to(c, jump) { if (c === cur) return; cur = c; was.set(now); t = jump ? CHANGE : 0; apply(); },
+      step(dt) { if (t >= CHANGE) return false; t += dt; apply(); return t < CHANGE; }, // true while changing
+    };
+  };
+  return g;
 }
-const flaps = [flap(' 21', 1), flap('9876543210', 3), flap('543210', 3), flap('9876543210', 5)];
-const hours = readout(flaps[0], flaps[1]), minutes = readout(flaps[2], flaps[3]);
+const hours = readout(0), minutes = readout(1);
+const digits = [hours.digit(0), hours.digit(1), minutes.digit(0), minutes.digit(1)];
 
 // ---------- 24-hour dial ----------
 const dial = new T.Group(), K = .68; dial.scale.setScalar(K);
@@ -389,7 +448,7 @@ function layout() {
     at(hours, -2.72, t - 3.15); at(minutes, 2.72, t - 3.15); at(lh, -2.72, t - 6.6); at(lm, 2.72, t - 6.6);
     at(dial, 0, t - 10.75 - e * .9); at(info, 0, t - 15.3 - e * 1.6);
   }
-  // Enamel sheet with openings cut for the number cards.
+  // Enamel sheet with openings cut for the numbers.
   if (panel) { stage.remove(panel); panel.geometry.dispose(); }
   const s = pill(T.Shape, vw + 16, vh + 16, .5);
   for (const o of [hours, minutes]) { const p = pill(T.Path, WIN[0] + .1, WIN[1] + .1, .25).getPoints(12).map(q => q.add(new T.Vector2(o.position.x, o.position.y))); s.holes.push(new T.Path(p)); }
@@ -441,11 +500,11 @@ const opt = { type: T.HalfFloatType, minFilter: T.NearestFilter, magFilter: T.Ne
 const shot = new T.WebGLRenderTarget(4, 4, opt), sum = new T.WebGLRenderTarget(4, 4, { ...opt, depthBuffer: false });
 const quad = new T.Mesh(new T.PlaneGeometry(2, 2)), flat = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), dark = new T.Scene(); dark.add(quad); quad.frustumCulled = false;
 const VS = 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}';
-const addMat = new T.ShaderMaterial({ uniforms: { t: { value: shot.texture } }, vertexShader: VS, fragmentShader: 'varying vec2 u;uniform sampler2D t;void main(){gl_FragColor=vec4(min(texture2D(t,u).rgb,vec3(14.)),1.);}', blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneFactor, depthTest: false, depthWrite: false });
-const develop = new T.ShaderMaterial({ uniforms: { t: { value: sum.texture }, n: { value: 1 }, e: { value: 1 } }, vertexShader: VS, depthTest: false, depthWrite: false, fragmentShader: `
-  varying vec2 u;uniform sampler2D t;uniform float n,e;
+const addMat = new T.ShaderMaterial({ uniforms: { t: { value: shot.texture } }, vertexShader: VS, fragmentShader: 'varying vec2 u;uniform sampler2D t;void main(){gl_FragColor=vec4(min(texture2D(t,u).rgb,vec3(40.)),1.);}', blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneFactor, depthTest: false, depthWrite: false });
+const develop = new T.ShaderMaterial({ uniforms: { t: { value: sum.texture }, n: { value: 1 }, e: { value: 1 }, b: { value: null } }, vertexShader: VS, depthTest: false, depthWrite: false, fragmentShader: `
+  varying vec2 u;uniform sampler2D t,b;uniform float n,e;
   float r(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
-  void main(){vec3 c=texture2D(t,u).rgb/n*e;vec2 q=u-.5;c*=(1.-dot(q,q)*.5)*(1.+dot(q,vec2(-.38,.34)));
+  void main(){vec3 c=(texture2D(t,u).rgb/n+texture2D(b,u).rgb*.022)*e;vec2 q=u-.5;c*=(1.-dot(q,q)*.5)*(1.+dot(q,vec2(-.38,.34)));
   c*=.72;c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);
   c=mix(12.92*c,1.055*pow(max(c,0.),vec3(1./2.4))-.055,step(.0031308,c));
   c+=(r(gl_FragCoord.xy)+r(gl_FragCoord.yx+7.)-1.)*.014;gl_FragColor=vec4(c,1.);}` });
@@ -465,11 +524,26 @@ function expose() {
   // Shift lens: view from an angle while keeping the panel square to the frame.
   const m = cam.projectionMatrix.elements; m[8] = -m[0] * EYE[0] / D + (a - .5) * 2.4 / b2.width; m[9] = -m[5] * EYE[1] / D + (b - .5) * 2.4 / b2.height;
   cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+  SEED.value = n % 97; NIGHT.value = +(look === LOOKS.night); hours.refresh(); minutes.refresh();
   gl.setRenderTarget(shot); gl.autoClear = true; gl.render(world, cam);
   gl.setRenderTarget(sum); gl.autoClear = n === 0; if (!n) { gl.setClearColor(0, 0); gl.clear(); } quad.material = addMat; gl.autoClear = false; gl.render(dark, flat);
   n++;
 }
-function print2screen() { develop.uniforms.n.value = n; develop.uniforms.e.value = look.exp; quad.material = develop; gl.setRenderTarget(null); gl.render(dark, flat); }
+// glare: very bright things bleed a little light, in a lens and in the eye
+const soft = { type: T.HalfFloatType, depthBuffer: false }, halo = [...Array(7)].map(() => new T.WebGLRenderTarget(4, 4, soft));
+const blur = frag => new T.ShaderMaterial({ uniforms: { t: { value: null }, h: { value: new T.Vector2() }, n: { value: 1 } }, vertexShader: VS, depthTest: false, depthWrite: false, fragmentShader: 'varying vec2 u;uniform sampler2D t;uniform vec2 h;uniform float n;' + frag });
+const first = blur('vec3 g(vec2 o){vec3 c=texture2D(t,u+o*h).rgb/n;float m=max(max(c.r-c.b*2.5,c.b-c.r*2.),0.);return c*smoothstep(.12,1.6,m);}void main(){gl_FragColor=vec4((g(vec2(-.5))+g(vec2(.5))+g(vec2(.5,-.5))+g(vec2(-.5,.5)))*.25,1.);}');
+const down = blur('void main(){vec3 c=texture2D(t,u).rgb*4.;c+=texture2D(t,u-h).rgb+texture2D(t,u+h).rgb+texture2D(t,u+vec2(h.x,-h.y)).rgb+texture2D(t,u-vec2(h.x,-h.y)).rgb;gl_FragColor=vec4(c/8.,1.);}');
+const up = blur('void main(){vec3 c=texture2D(t,u+vec2(-h.x*2.,0.)).rgb+texture2D(t,u+vec2(h.x*2.,0.)).rgb+texture2D(t,u+vec2(0.,h.y*2.)).rgb+texture2D(t,u-vec2(0.,h.y*2.)).rgb;c+=2.*(texture2D(t,u+h).rgb+texture2D(t,u-h).rgb+texture2D(t,u+vec2(h.x,-h.y)).rgb+texture2D(t,u-vec2(h.x,-h.y)).rgb);gl_FragColor=vec4(c/12.*n,1.);}');
+up.blending = T.CustomBlending; up.blendSrc = T.OneFactor; up.blendDst = T.OneFactor;
+function glare() {
+  const go = (m, from, to, k) => { m.uniforms.t.value = from.texture; m.uniforms.h.value.set(m === first ? 1 / from.width : .5 / from.width, m === first ? 1 / from.height : .5 / from.height); m.uniforms.n.value = k; quad.material = m; gl.setRenderTarget(to); gl.render(dark, flat); };
+  gl.autoClear = false;
+  halo.forEach((r, i) => { const w = Math.max(2, shot.width >> i + 1), h = Math.max(2, shot.height >> i + 1); if (r.width !== w || r.height !== h) r.setSize(w, h); go(i ? down : first, i ? halo[i - 1] : sum, r, n); });
+  for (let i = halo.length - 1; i > 0; i--) go(up, halo[i], halo[i - 1], .8);
+  develop.uniforms.b.value = halo[0].texture;
+}
+function print2screen() { glare(); develop.uniforms.n.value = n; develop.uniforms.e.value = look.exp; quad.material = develop; gl.setRenderTarget(null); gl.render(dark, flat); }
 
 // ---------- moving parts ----------
 const still = matchMedia('(prefers-reduced-motion:reduce)');
@@ -480,7 +554,7 @@ function set(k) {
   s.moveTo(0, 0); s.absarc(0, 0, 2.0, Math.PI / 2, Math.PI / 2 + left); s.lineTo(0, 0);
   wedge.geometry.dispose(); wedge.geometry = new T.ExtrudeGeometry(s, { depth: .035, bevelThickness: .012, bevelSize: .012, bevelSegments: 2, curveSegments: 90 });
 }
-const deal = jump => { const s = state, d = [s.h > 9 ? Math.floor(s.h / 10) : ' ', s.h % 10, Math.floor(s.m / 10), s.m % 10]; flaps.forEach((f, i) => f.to(String(d[i]), jump)); };
+const deal = jump => { const s = state, d = [s.h > 9 ? Math.floor(s.h / 10) : ' ', s.h % 10, Math.floor(s.m / 10), s.m % 10]; digits.forEach((f, i) => f.to(String(d[i]), jump)); };
 // Once the picture is finished, quietly photograph the blank panel for the next opening.
 // This is drawn off screen, a little per frame, and gives way to anything else.
 let saving = false, tried = '';
@@ -488,14 +562,14 @@ const coverName = () => `${coverKey()}:${innerWidth}x${innerHeight}`;
 function saveCover() {
   const c = savedCover(); if (tried === coverName() || (c && c.w === innerWidth && c.h === innerHeight)) return false;
   saving = true; n = 0;
-  flaps.forEach(f => f.blank()); info.write([state.line, '']); tFrom = tGoal = 360; set(1);
+  digits.forEach(f => f.blank()); info.write([state.line, '']); tFrom = tGoal = 360; set(1);
   return true;
 }
 function endSave() { if (!saving) return; saving = false; deal(true); info.write([state.line, state.time]); tFrom = tGoal = state.turn; set(1); }
 function storeCover() {
   tried = coverName(); // one try per size and theme, even if the phone won't store it
   const { width: w, height: h } = shot, out = new T.WebGLRenderTarget(w, h, { depthBuffer: false }), px = new Uint8Array(w * h * 4);
-  develop.uniforms.n.value = n; develop.uniforms.e.value = look.exp; quad.material = develop; gl.setRenderTarget(out); gl.render(dark, flat);
+  glare(); develop.uniforms.n.value = n; develop.uniforms.e.value = look.exp; quad.material = develop; gl.setRenderTarget(out); gl.render(dark, flat);
   gl.readRenderTargetPixels(out, 0, 0, w, h, px); gl.setRenderTarget(null); out.dispose();
   const full = cv(w, h, g => { const d = g.createImageData(w, h); for (let y = 0; y < h; y++) d.data.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4); g.putImageData(d, 0, 0); });
   const q = Math.min(1, 1800 / Math.max(w, h)), src = cv(Math.round(w * q), Math.round(h * q), (g, a, b) => g.drawImage(full, 0, 0, a, b)).toDataURL('image/jpeg', .82);
@@ -516,7 +590,7 @@ function frame(now) {
     const t = still.matches ? 1 : Math.min(1, Math.max(0, now - start) / 1300), c = 1.1;
     set(1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2); n = 0;
     const dt = Math.min(.05, Math.max(0, now - last) / 1000); last = now;
-    const flipping = flaps.map(f => f.step(dt)).some(Boolean); if (t === 1 && !flipping) moving = false;
+    const changing = digits.map(f => f.step(dt)).some(Boolean); if (t === 1 && !changing) moving = false;
   }
   for (let i = 0; i < 4; i++) expose();
   if (saving) { if (n >= SHOTS) { storeCover(); endSave(); } }
@@ -529,7 +603,7 @@ const theme = () => { endSave(); showCover(); relight(); wake(); };
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change', theme);
 const mo = new MutationObserver(theme); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); canvas.classList.remove('on'); plainIfStuck(6000); });
-canvas.addEventListener('webglcontextrestored', () => { layout(); relight(); wake(); });
+canvas.addEventListener('webglcontextrestored', () => { hours.dirty = minutes.dirty = true; layout(); relight(); wake(); });
 </script>
 </body>
 </html>

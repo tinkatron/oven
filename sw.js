@@ -1,8 +1,8 @@
 // Saves everything the app needs on the phone, so it opens without internet.
 // Change CACHE when any file other than index.html changes.
-const CACHE = 'oven-2';
+const CACHE = 'oven-3';
 const LIB = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
-const FONT = 'https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600&family=Jost:wght@500;600&display=swap';
+const FONT = 'https://fonts.googleapis.com/css2?family=Jost:wght@500;600&display=swap';
 const SHELL = ['./', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => e.waitUntil((async () => {
